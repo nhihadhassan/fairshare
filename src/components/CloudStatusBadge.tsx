@@ -167,7 +167,7 @@ export function CloudStatusBadge() {
       <button
         type="button"
         className={`cloud-status-badge cloud-status-${cloud.status}`}
-        aria-label={detail}
+        aria-label={`${copy.label}. ${detail}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         title={detail}

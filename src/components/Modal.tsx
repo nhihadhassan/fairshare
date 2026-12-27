@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 const FOCUSABLE_SELECTOR = [
@@ -9,6 +9,18 @@ const FOCUSABLE_SELECTOR = [
   "textarea:not([disabled])",
   "[tabindex]:not([tabindex='-1'])",
 ].join(",");
+
+/** What each dialog was opened from, for one that is replaced by another, like a form that was still loading. */
+const openedFrom = new WeakMap<Element, HTMLElement>();
+
+function returnFocus(from: HTMLElement | null) {
+  let target: HTMLElement | null | undefined = from;
+  while (target && !target.isConnected) {
+    const dialog: Element | null = target.closest("[role=dialog]");
+    target = dialog && openedFrom.get(dialog);
+  }
+  target?.focus();
+}
 
 export function Modal({
   title,
@@ -45,6 +57,18 @@ export function Modal({
     onCloseRef.current = onClose;
   }, [onClose]);
 
+  // A dialog this one replaces hands focus back while it closes, so remember the field that asked for it.
+  const autoFocusRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (returnFocusRef.current) openedFrom.set(dialog, returnFocusRef.current);
+    const remember = () => { autoFocusRef.current ??= document.activeElement as HTMLElement; };
+    if (dialog.contains(document.activeElement)) remember();
+    dialog.addEventListener("focusin", remember, { once: true });
+    return () => dialog.removeEventListener("focusin", remember);
+  }, []);
+
   useEffect(() => {
     const dialog = dialogRef.current;
     const appRoot = document.getElementById("root");
@@ -61,7 +85,7 @@ export function Modal({
     if (!dialog?.contains(document.activeElement)) {
       const initialFocus =
         initialFocusRef?.current ??
-        dialog?.querySelector<HTMLElement>("[autofocus]") ??
+        autoFocusRef.current ??
         dialog?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ??
         dialog;
       initialFocus?.focus();
@@ -105,7 +129,7 @@ export function Modal({
         if (previousAriaHidden == null) appRoot.removeAttribute("aria-hidden");
         else appRoot.setAttribute("aria-hidden", previousAriaHidden);
       }
-      returnFocusRef.current?.focus();
+      returnFocus(returnFocusRef.current);
     };
   }, [initialFocusRef]);
 

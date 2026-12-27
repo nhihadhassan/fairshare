@@ -19,6 +19,8 @@ export function Avatar({ person, size = 28 }: { person: Person | undefined; size
         background: person?.color ?? "var(--color-bg-interactive)",
       }}
       title={name}
+      // Read aloud, initials mean nothing. The name is written beside them.
+      aria-hidden="true"
     >
       {initials}
     </span>

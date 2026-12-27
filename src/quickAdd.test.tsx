@@ -40,7 +40,9 @@ const settle = () => act(async () => { for (let turn = 0; turn < 5; turn += 1) a
 const nodes = (node: TestElement = (document.body as unknown as TestElement)): TestElement[] => [node, ...node.childNodes.flatMap(nodes)];
 const props = (node: TestElement) => node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))!] as Record<string, any>;
 const ending = (suffix: string) => nodes().find((node) => node.getAttribute("id")?.endsWith(suffix))!;
-const named = (name: string) => nodes().find((node) => node.getAttribute("aria-label")?.startsWith(name))!;
+const named = (name: string) => nodes().find((node) => node.getAttribute("aria-label")?.startsWith(name))
+  // A person's button is named by its own text: the name, then the share.
+  ?? nodes().find((node) => node.getAttribute("aria-pressed") !== null && node.textContent?.includes(name))!;
 const click = async (label: string) => { await act(async () => browser.click(label)); await settle(); };
 const tap = async (name: string) => { await act(async () => props(named(name)).onClick()); };
 const type = async (value: string) => { await act(async () => props(ending("-line")).onChange({ target: { value } })); await settle(); };

@@ -69,7 +69,11 @@ Production uses only explicitly configured Clerk authorized-party origins. Deplo
 ```sh
 npm test
 npm run build
+npx playwright install chromium   # once
+npm run test:browser
 ```
+
+The browser tests open the demo ledger under the headers in `vercel.json`, on a desktop and a phone size. They check the main journeys, WCAG A and AA rules, side scrolling and blocked content. GitHub runs all of this on every pull request, along with a check for known problems in libraries and one that stops private ledgers or keys from being published.
 
 Release verification must use an isolated synthetic preview workspace. Never run preview or browser tests against the production ledger.
 

@@ -91,6 +91,10 @@ Both settings need a redeploy to take effect.
 
 Ready but not used. The ledger is still one private file. `LEDGER_STORE=postgres` with `DATABASE_URL` switches to the tables in `db/ledger.sql`, where every change is also kept for good, in order, in `fairshare.changes`. Photos and the hourly backups stay in Blob either way. Never move it while people are travelling.
 
+Rehearse with a downloaded backup first. This runs on your computer only, puts the same changes through the file and the database, and compares every balance, what each person sees, and the way back. It prints counts, never costs:
+
+`LEDGER_COPY=~/Downloads/fairshare-backup-<date>.json npx vitest run src/ledgerRehearsal.test.ts`
+
 `LEDGER_STORE`, `LEDGER_PAUSED` and `DATABASE_URL` each need a redeploy to take effect. With saving paused, changes wait on each phone and are sent afterwards.
 
 1. Make a Postgres database (any host works) and set `DATABASE_URL` in Vercel and in your shell, with `BLOB_READ_WRITE_TOKEN` for the production store in your shell only. Never commit either.
