@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { waitUntil } from "@vercel/functions";
 import type { WorkspaceEnvelopeV3 } from "../../src/types.js";
+import { FIRST_SPACE } from "../../src/space.js";
 import { HttpError } from "./http.js";
 import type { Notice } from "./notices.js";
 import { pushKeys } from "./pushKeys.js";
@@ -56,14 +57,18 @@ export async function removeAllDevices(accountId: string): Promise<void> {
   await connectRedis({ retry: false })?.del(devicesOf(accountId));
 }
 
-async function send(envelope: WorkspaceEnvelopeV3, notice: Notice, once: string): Promise<void> {
+async function send(envelope: WorkspaceEnvelopeV3, notice: Notice, once: string, spaceId: string): Promise<void> {
   const keys = pushKeys();
   const redis = connectRedis({ retry: false });
   if (!keys || !redis) return;
   const accounts = envelope.accountLinks.filter((link) => link.status === "active" && notice.to.includes(link.personId)).map((link) => link.accountId);
   // A phone that got no answer sends the same change again.
-  if (!accounts.length || await redis.set(key(`sent:${once}`), 1, { nx: true, ex: 86_400 }) === null) return;
+  if (!accounts.length || await redis.set(key(`sent:${spaceId === FIRST_SPACE ? "" : `${spaceId}:`}${once}`), 1, { nx: true, ex: 86_400 }) === null) return;
   const { to: _to, ...shown } = notice;
+  if (spaceId !== FIRST_SPACE) {
+    shown.tag = `${spaceId}:${shown.tag}`;
+    shown.url += `${shown.url.includes("?") ? "&" : "?"}space=${spaceId}`;
+  }
   // Loaded only here, so trouble in it can never stop the ledger from opening or saving.
   const { sendNotification } = await import("web-push");
   await Promise.all(accounts.map(async (accountId) => {
@@ -86,7 +91,7 @@ async function send(envelope: WorkspaceEnvelopeV3, notice: Notice, once: string)
 }
 
 /** Runs after the answer has gone out. Saving never waits for this and never fails because of it. */
-export function notifyLater(envelope: WorkspaceEnvelopeV3, notice: Notice | null, once: string): void {
+export function notifyLater(envelope: WorkspaceEnvelopeV3, notice: Notice | null, once: string, spaceId: string = FIRST_SPACE): void {
   if (!notice || !pushKeys()) return;
-  waitUntil(send(envelope, notice, once).catch(() => console.warn("Notifications could not be sent.")));
+  waitUntil(send(envelope, notice, once, spaceId).catch(() => console.warn("Notifications could not be sent.")));
 }

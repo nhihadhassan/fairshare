@@ -29,6 +29,8 @@ export interface CapabilitySet {
 
 export interface SessionProfile {
   accountId: string;
+  /** Which private ledger this is. Absent for the first one. */
+  spaceId?: string;
   personId: string;
   role: AccountRole;
   displayName: string;

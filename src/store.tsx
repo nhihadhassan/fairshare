@@ -51,6 +51,7 @@ import { normalizeExpenseCategory } from "./utils/categories";
 import { removePhotos, savePhoto, type WaitingPhoto } from "./photos";
 import { useWaitingPhotos, type WaitingPhotos } from "./useWaitingPhotos";
 import { useGuardedSignOut } from "./components/useGuardedSignOut";
+import { chooseSpace, chosenSpace, deviceKey, FIRST_SPACE } from "./space";
 
 export const ME = "me";
 
@@ -294,6 +295,10 @@ const LOCAL_SESSION: SessionProfile = {
 type StoreProviderProps = {
   children: ReactNode;
   accountId: string;
+  /** Which of the account's spaces to open. Without one, the server opens the account's own. */
+  spaceId?: string;
+  /** The server opened another space than the one this device had storage ready for. */
+  onSpace?: (spaceId: string) => void;
   getToken?: TokenProvider;
   /** False while the saved ledger is open but sign-in has not confirmed whose it is. Nothing is sent or fetched until then. */
   signedIn?: boolean;
@@ -310,10 +315,14 @@ function isMutationAction(action: Action): action is FinancialMutation {
 const WATCH_EVERY_MS = 15_000;
 const WATCH_FOR_MS = 5 * 60_000;
 
-export function StoreProvider({ children, accountId, getToken: sessionToken, signedIn = true, onSignOut, localOnly = false }: StoreProviderProps) {
+export function StoreProvider({ children, accountId, spaceId, onSpace, getToken: sessionToken, signedIn = true, onSignOut, localOnly = false }: StoreProviderProps) {
+  /** Everything kept on this device for this account in this space. */
+  const storageKey = deviceKey(accountId, spaceId);
+  const sessionRef = useRef<SessionProfile | null>(localOnly ? LOCAL_SESSION : null);
+  // Once a ledger is open, every request names its space, so a change can never land in another one.
   const getToken = useMemo(
-    () => sessionToken ? tokenProviderFor(accountId, sessionToken) : undefined,
-    [accountId, sessionToken],
+    () => sessionToken ? tokenProviderFor(accountId, sessionToken, () => spaceId ?? (sessionRef.current ? FIRST_SPACE : undefined)) : undefined,
+    [accountId, sessionToken, spaceId],
   );
   const [state, rawDispatch] = useReducer(reducer, undefined, emptyState);
   const [session, setSession] = useState<SessionProfile | null>(localOnly ? LOCAL_SESSION : null);
@@ -330,7 +339,6 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
   const commits = useRef(0);
   const [notStored, setNotStored] = useState(false);
   const failedSyncs = useRef(0);
-  const sessionRef = useRef(session);
   const cloudRevision = useRef(0);
   /** The state exactly as the server last sent it. Any change made here replaces the state, which ends the match. */
   const confirmed = useRef<{ state: AppState; revision: number; at: number; updatedAt: string } | null>(null);
@@ -362,7 +370,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
     const add = [...unsaved.current.values()].filter((command) => !requeued.includes(command));
     commits.current += 1;
     try {
-      const result = await updateOfflineQueue(accountId, { ...change, add }, cloudRevision.current);
+      const result = await updateOfflineQueue(storageKey, { ...change, add }, cloudRevision.current);
       for (const command of [...add, ...requeued]) unsaved.current.delete(command.id);
       commits.current -= 1;
       setNotStored(unsaved.current.size > 0);
@@ -384,10 +392,17 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       setNotStored(unsaved.current.size > 0);
       return { ...optimistic, stored: unsaved.current.size === 0 };
     }
-  }, [accountId, setMemory]);
+  }, [setMemory, storageKey]);
 
   const adoptSnapshot = useCallback((snapshot: Awaited<ReturnType<typeof loadAuthorizedState>>) => {
     if (snapshot.session.accountId !== accountId) throw new CloudSyncError("The workspace session changed. Open it again to continue.", 403, true);
+    const opened = snapshot.session.spaceId ?? FIRST_SPACE;
+    if (opened !== (spaceId ?? FIRST_SPACE)) {
+      // It has storage of its own, so it opens there and nothing here is touched.
+      if (spaceId || sessionRef.current || !onSpace) throw new CloudSyncError("Another space was opened. Try again to continue.", 409);
+      onSpace(opened);
+      return;
+    }
     const pending = queueRef.current.outbox;
     const hydrated = replayOfflineOutbox(normalizeState(snapshot.state), pending, snapshot.session.personId);
     cloudRevision.current = snapshot.revision;
@@ -399,7 +414,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
     setLastSavedAt(snapshot.updatedAt);
     setCloudError(null);
     setCloudStatus(pending.length ? "saving" : "synced");
-  }, [accountId]);
+  }, [accountId, onSpace, spaceId]);
 
   const handleCloudError = useCallback((error: unknown) => {
     const accessDenied = error instanceof CloudSyncError && error.accessDenied;
@@ -409,11 +424,13 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       sessionRef.current = null;
       setSession(null);
       void commitQueue({});
-      void lockOfflineAccount(accountId).catch(() => undefined);
+      void lockOfflineAccount(storageKey).catch(() => undefined);
+      // The next visit opens a space this account still has. An expired sign-in says nothing about that.
+      if (error.status === 403 && chosenSpace(accountId) === spaceId) chooseSpace(accountId, null);
     }
     setCloudError(error instanceof Error ? error.message : "Could not reach your private ledger.");
     setCloudStatus(navigator.onLine ? "error" : "offline");
-  }, [accountId, commitQueue]);
+  }, [accountId, commitQueue, spaceId, storageKey]);
 
   const confirmedFor = useCallback((shown: AppState) => {
     const known = confirmed.current;
@@ -423,11 +440,11 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
   const saveSnapshot = useCallback((shown: AppState, activeSession: SessionProfile, outbox: MutationCommand[]) => {
     const known = confirmedFor(shown);
     void saveOfflineAccount({
-      accountId, revision: cloudRevision.current, state: shown, session: activeSession, updatedAt: Date.now(),
+      accountId: storageKey, revision: cloudRevision.current, state: shown, session: activeSession, updatedAt: Date.now(),
       applied: outbox.map((command) => command.id),
       ...(known && { confirmed: { at: known.at, updatedAt: known.updatedAt } }),
     }).catch(() => undefined);
-  }, [accountId, confirmedFor]);
+  }, [confirmedFor, storageKey]);
 
   /** `full` reads the whole ledger even if nothing seems to have changed. */
   const pullFromCloud = useCallback(async ({ background = false, full = false } = {}) => {
@@ -479,12 +496,12 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
     connection.current = controller;
     void (async () => {
       try {
-        const cached = await loadOfflineAccount(accountId);
+        const cached = await loadOfflineAccount(storageKey);
         if (controller.signal.aborted) return;
         if (cached) {
           cloudRevision.current = cached.revision;
           setMemory({ outbox: cached.outbox, parked: cached.parked ?? [], attempted: cached.attempted ?? [] });
-          const cachedSession = cachedSessionFor(cached, accountId);
+          const cachedSession = cachedSessionFor(cached, accountId, spaceId);
           if (cached.state) {
             const { applied } = cached;
             const missing = applied && cachedSession ? cached.outbox.filter((command) => !applied.includes(command.id)) : [];
@@ -506,7 +523,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       await pullFromCloud();
     })();
     return () => controller.abort();
-  }, [accountId, localOnly, pullFromCloud, setMemory]);
+  }, [accountId, localOnly, pullFromCloud, setMemory, spaceId, storageKey]);
 
   // The saved ledger opened first and sign-in came back for the same account.
   const wasSignedIn = useRef(signedIn);
@@ -663,7 +680,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
   }, [commitQueue, localOnly]);
 
   const photos = useWaitingPhotos({
-    accountId,
+    accountId: storageKey,
     enabled: !localOnly && Boolean(session),
     settled: cloudStatus === "synced" && !queue.outbox.length && signedIn,
     heldCount: queue.parked.length,
@@ -688,7 +705,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
 
   const saveExpense = useCallback<StoreValue["saveExpense"]>(async (mutation, added) => {
     const expenseId = mutation.expense.id;
-    const photo: WaitingPhoto | undefined = added ? { ...added, id: added.receipt.id, accountId, expenseId } : undefined;
+    const photo: WaitingPhoto | undefined = added ? { ...added, id: added.receipt.id, accountId: storageKey, expenseId } : undefined;
     if (photo) {
       await savePhoto(photo).catch(() => { throw new Error("This device has no room for the photo. Free up some space, or save without it."); });
     }
@@ -703,7 +720,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       const earlier = waitingPhotos.filter((item) => item.expenseId === expenseId && item.id !== photo?.id && !item.queued);
       if (earlier.length) await discardPhotos(earlier.map((item) => item.id));
     }
-  }, [accountId, discardPhotos, enqueueMutation, showPhoto, waitingPhotos]);
+  }, [storageKey, discardPhotos, enqueueMutation, showPhoto, waitingPhotos]);
 
   const dispatch = useCallback((action: Action) => {
     if (!isMutationAction(action)) {

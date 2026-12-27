@@ -1,4 +1,5 @@
 import type { MutationCommand } from "../src/types.js";
+import { spaceOf } from "./_lib/requestSpace.js";
 import { authorizedSnapshot, sessionFor } from "./_lib/authorization.js";
 import { requireAccountId } from "./_lib/auth.js";
 import { recordAccess } from "./_lib/freshness.js";
@@ -25,10 +26,11 @@ export default {
     try {
       const accountId = await requireAccountId(request);
       requireAcceptedBuild(request);
+      const space = spaceOf(request);
       const command = await readMutation(request);
-      const envelope = await applyMutationCommand(accountId, command);
-      const session = sessionFor(envelope, accountId);
-      notifyLater(envelope, noticeFor(envelope.state, command.mutation, session.personId), command.id);
+      const envelope = await applyMutationCommand(accountId, command, space);
+      const session = sessionFor(envelope, accountId, space);
+      notifyLater(envelope, noticeFor(envelope.state, command.mutation, session.personId), command.id, space);
       await recordAccess(envelope, session);
       return json(authorizedSnapshot(envelope, session));
     } catch (error) {

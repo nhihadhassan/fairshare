@@ -2,7 +2,7 @@ import { ClerkProvider, SignIn, SignUp, useAuth, useClerk } from "@clerk/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { accountIdFrom } from "./accountId";
-import { clearOfflineAccount, lastAccount, lockOfflineAccount, rememberAccount } from "./offline";
+import { clearOfflineAccount, lastAccount, lockEverySpace, rememberAccount } from "./offline";
 import { useAmountsHidden } from "./hiddenAmounts";
 import { removeAllAreas } from "./mapArea";
 import { checkNotifications, turnNotificationsOff } from "./notifications";
@@ -22,6 +22,7 @@ import { HomePage } from "./pages/HomePage";
 import { SharePage } from "./pages/SharePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { PRODUCT_ROUTE_PATHS, resolveRouteTitle, type RouteTitleContext } from "./routing";
+import { chooseSpace, chosenSpace, deviceKey, FIRST_SPACE, isSpaceId } from "./space";
 
 const GroupsPage = lazy(() => import("./pages/GroupsPage").then((module) => ({ default: module.GroupsPage })));
 const GroupPage = lazy(() => import("./pages/GroupPage").then((module) => ({ default: module.GroupPage })));
@@ -237,7 +238,7 @@ export function AuthenticatedProduct() {
     if (signedIn && userId) {
       const last = lastAccount();
       // Someone else signed in: hide the ledger that was here, keep its unsent changes.
-      if (last && last !== userId) void lockOfflineAccount(last).catch(() => undefined);
+      if (last && last !== userId) void lockEverySpace(last).catch(() => undefined);
       previousAccount.current = userId;
       if (signingOut.current !== userId) rememberAccount(userId);
       return;
@@ -248,7 +249,7 @@ export function AuthenticatedProduct() {
     previousAccount.current = null;
     // A session can also end by expiring. Only a sign-out chosen here may
     // delete unsent changes; otherwise they wait for this account to return.
-    const forget = signingOut.current === accountId ? clearOfflineAccount : lockOfflineAccount;
+    const forget = signingOut.current === accountId ? clearOfflineAccount : lockEverySpace;
     void forget(accountId).catch(() => undefined);
   }, [signedIn, signedOut, userId]);
 
@@ -300,8 +301,35 @@ export function AuthenticatedProduct() {
       </>
     );
   }
+  return <AccountSpace key={accountId} accountId={accountId} signedIn={signedIn} getToken={getSessionToken} onSignOut={signOutAndForget} />;
+}
+
+type AccountSpaceProps = { accountId: string; signedIn: boolean; getToken: () => Promise<string | null>; onSignOut: () => Promise<void> };
+
+/** One space at a time. Each has its own storage, so opening another starts from what was kept for that one. */
+function AccountSpace({ accountId, ...account }: AccountSpaceProps) {
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const [spaceId, setSpaceId] = useState(() => chosenSpace(accountId));
+  const open = useCallback((next: string) => {
+    chooseSpace(accountId, next);
+    setSpaceId(next);
+  }, [accountId]);
+
+  // A notification says which space it is about.
+  const asked = new URLSearchParams(search).get("space");
+  useEffect(() => {
+    if (!asked) return;
+    const rest = new URLSearchParams(search);
+    rest.delete("space");
+    if (isSpaceId(asked)) open(asked);
+    navigate({ pathname, search: rest.toString() }, { replace: true });
+  }, [asked, navigate, open, pathname, search]);
+
+  // Until then, its link would open in the wrong ledger.
+  if (isSpaceId(asked) && asked !== (spaceId ?? FIRST_SPACE)) return null;
   return (
-    <StoreProvider key={accountId} accountId={accountId} signedIn={signedIn} getToken={getSessionToken} onSignOut={signOutAndForget}>
+    <StoreProvider key={deviceKey(accountId, spaceId)} accountId={accountId} spaceId={spaceId} onSpace={open} {...account}>
       <ProductRoutes />
     </StoreProvider>
   );

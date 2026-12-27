@@ -89,7 +89,21 @@ Both settings need a redeploy to take effect.
 
 ## Moving the ledger to Postgres
 
-Ready but not used. The ledger is still one private file. `LEDGER_STORE=postgres` with `DATABASE_URL` switches to the tables in `db/ledger.sql`, where every change is also kept for good, in order, in `fairshare.changes`. Photos and the hourly backups stay in Blob either way. Never move it while people are travelling.
+Ready but not used. The ledger is still one private file. `LEDGER_STORE=postgres` with `DATABASE_URL` switches to the tables in `db/ledger.sql`, where every change is also kept, in order, in `fairshare.changes`. Photos and backups stay in Blob either way. Never move it while people are travelling.
+
+### Spaces
+
+With the database on, each group of people can have a ledger of its own, called a space. Today's ledger becomes the one called `first`. There is no screen for making or switching spaces yet, and `fairshare.settings.new_spaces_open` stays `false` until there is.
+
+- A request names its space in the `X-FairShare-Space` header. Naming one gives no access: `resolveWorkspaceSession` is the one door, and it goes by the space's own list of accounts. A missing header means `first`, because older apps send none and only know that one. Only `/api/state` and `/api/push` accept no header as "whichever is mine".
+- `SPLITWISER_OWNER_USER_ID` opens `first` and nothing else. Whoever runs the app cannot open other people's spaces in it. Anyone with the database password still can, so keep that private.
+- `first` keeps the storage addresses it always had. Everything else goes under `private/spaces/<id>/` in Blob, `space:<id>:` in Redis and `<account>@<id>` on the phone. Use `src/space.ts`, `socialKey` and `isReceiptPath`; never build one of these by hand.
+- Ledgers are written only by `fairshare.save`, which also keeps `fairshare.members` in step and holds everyone, owners included, to the limits in `fairshare.spaces` and `fairshare.settings`. A refusal with SQLSTATE `FS503` stays queued on the phone.
+- `fairshare.delete_space` is the only way history goes. `deleteSpace` then clears photos, backups and chat, and retries what it could not clear the next time a space is deleted.
+- Later spaces have daily backups and no reading with Google, which the person running the app pays for.
+- `TEST_DATABASE_URL=postgres://… npx vitest run src/spaces.test.ts` tests on a real Postgres on your own machine. It erases that database's `fairshare` schema.
+
+### The move
 
 Rehearse with a downloaded backup first. This runs on your computer only, puts the same changes through the file and the database, and compares every balance, what each person sees, and the way back. It prints counts, never costs:
 
@@ -97,13 +111,13 @@ Rehearse with a downloaded backup first. This runs on your computer only, puts t
 
 `LEDGER_STORE`, `LEDGER_PAUSED` and `DATABASE_URL` each need a redeploy to take effect. With saving paused, changes wait on each phone and are sent afterwards.
 
-1. Make a Postgres database (any host works) and set `DATABASE_URL` in Vercel and in your shell, with `BLOB_READ_WRITE_TOKEN` for the production store in your shell only. Never commit either.
+1. Make a Postgres database (any host works; in a shared one, give FairShare a login of its own that owns only the `fairshare` schema) and set `DATABASE_URL` in Vercel and in your shell, with `BLOB_READ_WRITE_TOKEN` for the production store in your shell only. Never commit either.
 2. `node scripts/ledger-database.mjs prepare --write`
 3. Set `LEDGER_PAUSED=1`, redeploy, and check that saving says it is paused.
 4. `node scripts/ledger-database.mjs copy` shows what would be copied. Compare the counts, then add `--write`. It reads both back and stops if they differ at all.
 5. Set `LEDGER_STORE=postgres`, remove `LEDGER_PAUSED`, and redeploy. Add a small cost, and check it on a second phone.
 
-To go back: set `LEDGER_PAUSED=1` and redeploy, run `node scripts/ledger-database.mjs back --write`, then remove `LEDGER_STORE` and `LEDGER_PAUSED` and redeploy. **Never roll back to an earlier deployment in Vercel after the move without doing this first.** It would read the old file, and the two would drift apart.
+To go back: set `LEDGER_PAUSED=1` and redeploy, run `node scripts/ledger-database.mjs back --write`, then remove `LEDGER_STORE` and `LEDGER_PAUSED` and redeploy. **Never roll back to an earlier deployment in Vercel after the move without doing this first.** It would read the old file, and the two would drift apart. The file holds only `first`, so once other spaces exist, going back would shut everyone else out.
 
 To restore a backup after the move, go back to the file, restore it as below, then run steps 3 to 5 again with `copy --replace --write`.
 

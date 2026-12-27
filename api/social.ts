@@ -1,5 +1,6 @@
 import type { Reaction } from "../src/types.js";
 import { readerAccess } from "./_lib/access.js";
+import { spaceOf } from "./_lib/requestSpace.js";
 import { requireAccountId } from "./_lib/auth.js";
 import { errorResponse, HttpError, json, methodNotAllowed, readJson } from "./_lib/http.js";
 import { noticeForMessage } from "./_lib/notices.js";
@@ -23,8 +24,9 @@ export default {
     if (!["GET", "POST", "PATCH", "DELETE"].includes(request.method)) return methodNotAllowed(["GET", "POST", "PATCH", "DELETE"]);
     try {
       const accountId = await requireAccountId(request);
+      const space = spaceOf(request);
       if (request.method === "GET") {
-        const access = await readerAccess(accountId);
+        const access = await readerAccess(accountId, space);
         const url = new URL(request.url);
         if (url.searchParams.get("summary") === "1") return json(await unreadSocialSummary(access));
         const all = url.searchParams.get("all") === "1";
@@ -40,17 +42,17 @@ export default {
       const body = await readJson<SocialBody>(request, 24_000);
       if (request.method === "POST" && body.action === "read") {
         if (!body.groupId) throw new HttpError(400, "A group is required.");
-        await markSocialRead(await readerAccess(accountId), body.groupId, Number(body.cursor ?? Date.now()));
+        await markSocialRead(await readerAccess(accountId, space), body.groupId, Number(body.cursor ?? Date.now()));
         return json({ ok: true });
       }
-      const { envelope, session } = await resolveWorkspaceSession(accountId);
+      const { envelope, session } = await resolveWorkspaceSession(accountId, space);
       if (request.method === "POST" && body.action === "react") {
         if (!body.id || !body.emoji) throw new HttpError(400, "A message and reaction are required.");
         return json(await reactToSocial(envelope, session, body.id, body.emoji));
       }
       if (request.method === "POST") {
         const item = await createSocial(envelope, session, body);
-        notifyLater(envelope, noticeForMessage(envelope.state, item), item.id);
+        notifyLater(envelope, noticeForMessage(envelope.state, item), item.id, space);
         return json(item, 201);
       }
       if (!body.id) throw new HttpError(400, "A message is required.");

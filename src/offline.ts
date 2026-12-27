@@ -3,6 +3,7 @@ import { applyFinancialMutation, changeIdOf, itemFor, kindOf, MUTATION_KINDS, NO
 import { CloudSyncError, isRefusal } from "./cloud";
 import { clearPhotos, countPhotos } from "./photos";
 import { removeAllAreas } from "./mapArea";
+import { belongsTo, chooseSpace, deviceKey } from "./space";
 import { forgetUnfinishedLines } from "./quickAdd";
 import { exactMoney as formatMoney } from "./utils/money";
 
@@ -58,6 +59,7 @@ export interface QueueChange {
 }
 
 export interface OfflineAccountRecord {
+  /** The device key of an account and one of its spaces. The storage was made with this name. */
   accountId: string;
   revision: number;
   /** Absent while access is locked: only unsent changes stay on the device. */
@@ -74,8 +76,9 @@ export interface OfflineAccountRecord {
   updatedAt: number;
 }
 
-export function cachedSessionFor(record: OfflineAccountRecord, accountId: string): SessionProfile | null {
-  if (record.accountId !== accountId || record.session?.accountId !== accountId) return null;
+export function cachedSessionFor(record: OfflineAccountRecord, accountId: string, spaceId?: string): SessionProfile | null {
+  if (record.accountId !== deviceKey(accountId, spaceId) || record.session?.accountId !== accountId) return null;
+  if (deviceKey(accountId, record.session.spaceId) !== record.accountId) return null;
   const session = record.session;
   return record.state?.people.some((person) => person.id === session.personId) ? session : null;
 }
@@ -418,6 +421,7 @@ async function transaction<T>(mode: IDBTransactionMode, operation: (store: IDBOb
   }
 }
 
+const PARKED = /^parked:/;
 const parkedKey = (accountId: string) => `parked:${accountId}`;
 type ParkedRecord = Pick<OfflineAccountRecord, "accountId" | "revision" | "outbox" | "parked" | "updatedAt">;
 
@@ -457,11 +461,10 @@ export async function loadOfflineAccount(accountId: string): Promise<OfflineAcco
   return found;
 }
 
-/** Changes and photos on this device that never reached the server, for one account or for every one. */
+/** Changes and photos on this device that never reached the server, in every space of one account or for everyone. */
 export async function countUnsentChanges(accountId?: string): Promise<number> {
-  const records = accountId
-    ? [await loadOfflineAccount(accountId)]
-    : await transaction<OfflineAccountRecord[]>("readonly", (store) => store.getAll());
+  const records = (await transaction<OfflineAccountRecord[]>("readonly", (store) => store.getAll()))
+    .filter((record) => !accountId || belongsTo(record.accountId.replace(PARKED, ""), accountId));
   return records.reduce((total, record) => total + unsentCount(record), 0) + await countPhotos(accountId).catch(() => 0);
 }
 
@@ -494,7 +497,18 @@ export async function saveOfflineAccount(snapshot: Omit<OfflineAccountRecord, "o
   });
 }
 
-/** Removes the cached ledger after access is rejected, keeping only unsent changes. */
+/** The device keys of every space this account has here. */
+async function keysOf(accountId: string): Promise<string[]> {
+  const records = await transaction<OfflineAccountRecord[]>("readonly", (store) => store.getAll());
+  return [...new Set([accountId, ...records.map((record) => record.accountId.replace(PARKED, ""))])].filter((key) => belongsTo(key, accountId));
+}
+
+/** For someone who is no longer signed in here. */
+export async function lockEverySpace(accountId: string): Promise<void> {
+  for (const key of await keysOf(accountId)) await lockOfflineAccount(key);
+}
+
+/** Removes one space's cached ledger after access is rejected, keeping only unsent changes. */
 export async function lockOfflineAccount(accountId: string): Promise<void> {
   // Saved maps show where the trips go, so they leave with the ledger.
   await removeAllAreas().catch(() => undefined);
@@ -513,12 +527,15 @@ export async function lockOfflineAccount(accountId: string): Promise<void> {
   });
 }
 
-/** Deletes everything, including unsent changes. Only for a deliberate sign-out. */
+/** Deletes everything in every space, including unsent changes. Only for a deliberate sign-out. */
 export async function clearOfflineAccount(accountId: string): Promise<void> {
   forgetUnfinishedLines(accountId);
+  chooseSpace(accountId, null);
   await clearPhotos(accountId).catch(() => undefined);
-  await writeAccount(accountId, (store) => {
-    store.delete(parkedKey(accountId));
-    return store.delete(accountId);
-  });
+  for (const key of await keysOf(accountId)) {
+    await writeAccount(key, (store) => {
+      store.delete(parkedKey(key));
+      return store.delete(key);
+    });
+  }
 }

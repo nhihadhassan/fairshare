@@ -1,4 +1,5 @@
 import type { AppState, Group } from "./types";
+import { belongsTo } from "./space";
 import { today } from "./utils/dates";
 
 const key = (accountId: string) => `fairshare:unfinished:${accountId}`;
@@ -30,11 +31,13 @@ export function keepUnfinishedLine(accountId: string, groupId: string, line: str
   }
 }
 
-/** On sign-out. */
+/** On sign-out, in every space of this account. */
 export function forgetUnfinishedLines(accountId: string) {
   try {
-    localStorage.removeItem(key(accountId));
-    localStorage.removeItem(lastGroupKey(accountId));
+    const names = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? "");
+    for (const prefix of [key(""), lastGroupKey("")]) {
+      for (const name of names) if (name.startsWith(prefix) && belongsTo(name.slice(prefix.length), accountId)) localStorage.removeItem(name);
+    }
   } catch {
     // Blocked storage has nothing to forget.
   }

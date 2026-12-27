@@ -1,3 +1,4 @@
+import { spaceOf } from "./_lib/requestSpace.js";
 import { requireAccountId } from "./_lib/auth.js";
 import { listBackups, readBackup } from "./_lib/backups.js";
 import { errorResponse, HttpError, json, methodNotAllowed } from "./_lib/http.js";
@@ -8,12 +9,13 @@ export default {
   async fetch(request: Request): Promise<Response> {
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     try {
-      const { envelope, session } = await resolveWorkspaceSession(await requireAccountId(request));
+      const space = spaceOf(request);
+      const { envelope, session } = await resolveWorkspaceSession(await requireAccountId(request), space);
       if (session.role !== "owner") throw new HttpError(403, "Only the owner can open backups.", "forbidden");
       const copy = new URL(request.url).searchParams.get("copy");
-      if (copy === null) return json({ backups: await listBackups(blobToken()) });
+      if (copy === null) return json({ backups: await listBackups(blobToken(), space) });
       if (copy !== "now" && !/^\d{1,3}$/.test(copy)) throw new HttpError(400, "Choose a backup from the list.", "invalid");
-      const backup = copy === "now" ? envelope : await readBackup(Number(copy), blobToken());
+      const backup = copy === "now" ? envelope : await readBackup(Number(copy), blobToken(), space);
       // Sign-in links stay on the server. Restoring keeps the ones in use.
       return json({ ...backup, accountLinks: [] });
     } catch (error) {

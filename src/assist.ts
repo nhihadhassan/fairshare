@@ -1,3 +1,4 @@
+import { authorizedHeaders, type TokenProvider } from "./cloud";
 import type { PlaceGuess } from "./assistResult";
 import type { ParsedReceipt } from "./receiptOcr";
 
@@ -19,17 +20,16 @@ export function allowGoogle(accountId: string, on: boolean) {
 
 type Answers = { receipt: { receipt: ParsedReceipt }; place: { place: PlaceGuess | null } };
 
-export async function askGoogle<Q extends keyof Answers>(question: Q, picture: Blob, getToken: () => Promise<string | null>): Promise<Answers[Q]> {
+export async function askGoogle<Q extends keyof Answers>(question: Q, picture: Blob, getToken: TokenProvider): Promise<Answers[Q]> {
   const image = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
     reader.onerror = () => reject(new Error("This picture could not be opened."));
     reader.readAsDataURL(picture);
   });
-  const token = await getToken();
   const response = await fetch("/api/assist", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    headers: { "Content-Type": "application/json", ...(await authorizedHeaders(getToken)) },
     body: JSON.stringify({ question, image }),
     signal: AbortSignal.timeout(35_000),
   });

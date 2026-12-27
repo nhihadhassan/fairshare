@@ -1,7 +1,10 @@
 import { NEW_SITE_URL } from "../src/site.js";
+import { FIRST_SPACE } from "../src/space.js";
+import { spaceOf } from "./_lib/requestSpace.js";
 import { accountWithEmail, clerkClient, requireAccountId, signOutEverywhere } from "./_lib/auth.js";
 import { errorResponse, HttpError, json, methodNotAllowed, readJson } from "./_lib/http.js";
 import { removeAllDevices } from "./_lib/push.js";
+import { usesOtherSpaces } from "./_lib/spaces.js";
 import { connectAccount, removeAccess, resolveWorkspaceSession } from "./_lib/workspace.js";
 
 type InvitationRequest = { email?: string; personId?: string };
@@ -22,23 +25,30 @@ export default {
     if (!["GET", "POST", "DELETE"].includes(request.method)) return methodNotAllowed(["GET", "POST", "DELETE"]);
     try {
       const accountId = await requireAccountId(request);
-      const { envelope, session } = await resolveWorkspaceSession(accountId);
+      const space = spaceOf(request);
+      const { envelope, session } = await resolveWorkspaceSession(accountId, space);
       if (!session.capabilities.manageInvites) throw new HttpError(403, "Only the owner can invite people.");
-      if (request.method === "GET") return json({ invitations: await pendingInvitations() });
+      // These invitations are emailed for the first space only, and their list never leaves it.
+      const first = space === FIRST_SPACE;
+      if (request.method === "GET") return json({ invitations: first ? await pendingInvitations() : [] });
       if (request.method === "DELETE") {
         const { id, personId } = await readJson<{ id?: string; personId?: string }>(request, 16_000);
         if (typeof personId === "string") {
-          const accounts = await removeAccess(accountId, personId);
+          const accounts = await removeAccess(accountId, personId, space);
           // The ledger already refuses them. This also clears their phones sooner.
-          const ended = await Promise.allSettled(accounts.flatMap((account) => [signOutEverywhere(account), removeAllDevices(account)]));
+          const ended = await Promise.allSettled(accounts.map(async (account) => {
+            // Someone who also uses another space stays signed in for it.
+            if (!await usesOtherSpaces(account, space)) await Promise.all([signOutEverywhere(account), removeAllDevices(account)]);
+          }));
           for (const result of ended) if (result.status === "rejected") console.warn("Someone whose access was removed could not be signed out.", result.reason);
           return json({ personId, status: "removed" });
         }
-        const invitation = (await pendingInvitations()).find((item) => item.id === id);
+        const invitation = first && (await pendingInvitations()).find((item) => item.id === id);
         if (!invitation) throw new HttpError(404, "That invitation was already used, cancelled or has expired.");
         await clerkClient().invitations.revokeInvitation(invitation.id);
         return json({ id: invitation.id, status: "revoked" });
       }
+      if (!first) throw new HttpError(409, "Inviting people to this space is not ready yet.");
       const body = await readJson<InvitationRequest>(request, 16_000);
       const email = body.email?.trim().toLowerCase();
       const personId = body.personId?.trim();

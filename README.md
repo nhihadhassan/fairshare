@@ -55,7 +55,7 @@ Without `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (or the local `VITE_` compatibility 
 - `SPLITWISER_BLOB_READ_WRITE_TOKEN`
 - `KV_REST_API_URL` and `KV_REST_API_TOKEN` (Vercel Upstash integration)
 
-Prepared but off: `LEDGER_STORE=postgres` with `DATABASE_URL` keeps the ledger and its full history in Postgres, and `LEDGER_PAUSED=1` holds saving while it moves. See `HANDOFF.md` before setting either.
+Prepared but off: `LEDGER_STORE=postgres` with `DATABASE_URL` keeps each space's ledger and full history in Postgres, and `LEDGER_PAUSED=1` holds saving while it moves. See `HANDOFF.md` before setting either.
 
 Clerk's live setup must add `{"userId": "{{user.external_id || user.id}}"}` to its session token, which keeps the ledger of anyone moved from the test setup; without it nobody can sign in. `OLD_ADDRESS_CLERK_SECRET_KEY` and `NEXT_PUBLIC_OLD_ADDRESS_CLERK_PUBLISHABLE_KEY` optionally keep the earlier keys working at the old address only. See `HANDOFF.md`.
 

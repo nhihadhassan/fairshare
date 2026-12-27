@@ -5,6 +5,7 @@ import type { Person } from "../types";
 import { Avatar } from "./Avatar";
 import { ConfirmDialog } from "./Dialog";
 import { Modal } from "./Modal";
+import { authorizedHeaders } from "../cloud";
 
 type PendingInvitation = { id: string; emailAddress: string; personId: string };
 type Sent = { personId: string; name: string; emailAddress: string; id?: string; url?: string };
@@ -52,10 +53,9 @@ export function InvitationModal({ onClose }: { onClose: () => void }) {
   const next = people.find((person) => person.id !== sent?.personId && !pending.some((invitation) => invitation.personId === person.id));
 
   async function request<T>(method: "GET" | "POST" | "DELETE", body?: unknown): Promise<T> {
-    const token = await getToken?.();
     const response = await fetch("/api/invitations", {
       method,
-      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      headers: { "Content-Type": "application/json", ...(getToken && await authorizedHeaders(getToken)) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     const result = await response.json().catch(() => null) as (T & { error?: string }) | null;

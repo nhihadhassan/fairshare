@@ -1,4 +1,5 @@
 import { readerAccess } from "./_lib/access.js";
+import { namedSpace } from "./_lib/requestSpace.js";
 import { requireAccountId } from "./_lib/auth.js";
 import { errorResponse, HttpError, json, methodNotAllowed, readJson } from "./_lib/http.js";
 import { addDevice, readDevice, removeDevice } from "./_lib/push.js";
@@ -15,7 +16,8 @@ export default {
         await removeDevice(accountId, endpoint);
         return json({ ok: true });
       }
-      await readerAccess(accountId);
+      // A phone gets the notices of every space its owner is in, so any of them will do.
+      await readerAccess(accountId, namedSpace(request));
       const keys = pushKeys();
       if (!keys) throw new HttpError(503, "Notifications are not set up.");
       if (request.method === "GET") return json({ publicKey: keys.publicKey });

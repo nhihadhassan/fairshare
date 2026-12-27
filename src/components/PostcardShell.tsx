@@ -19,6 +19,7 @@ import { LostPhoneModal } from "./LostPhoneModal";
 import { Modal } from "./Modal";
 import { NotificationsModal } from "./NotificationsModal";
 import { PayPalModal } from "./PayPalModal";
+import { deviceKey } from "../space";
 
 const TAB_ART: Record<TripView, string> = {
   trip: "M4 8h16v11H4zM9 8V5h6v3M8 8v11M16 8v11",
@@ -33,7 +34,7 @@ const TAB_ART: Record<TripView, string> = {
 export function PostcardNav({ openGroupId, unread, onAdd }: { openGroupId?: string; unread: Record<string, number>; onAdd: () => void }) {
   const { state, currentPersonId, session } = useStore();
   const [search] = useSearchParams();
-  const group = state.groups.find((item) => item.id === openGroupId) ?? homeGroup(state, currentPersonId, session.accountId);
+  const group = state.groups.find((item) => item.id === openGroupId) ?? homeGroup(state, currentPersonId, deviceKey(session.accountId, session.spaceId));
   const current = group && group.id === openGroupId ? tripView(search, group) : null;
 
   // Fetched once things settle, so the add sheet still opens if the internet goes.
