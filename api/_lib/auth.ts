@@ -86,6 +86,16 @@ async function movedUserId(clerk: ReturnType<typeof createClerkClient>, accountI
   return oldest.find((user) => user.publicMetadata.earlierAccountId === accountId)?.id;
 }
 
+/** The account behind an email address, only if Clerk has confirmed that the address is theirs. */
+export async function accountWithEmail(email: string): Promise<string | null> {
+  const { data } = await clerkClient().users.getUserList({ emailAddress: [email], limit: 10 });
+  const user = data.find((item) => item.emailAddresses.some((address) => address.emailAddress.toLowerCase() === email && address.verification?.status === "verified"));
+  if (!user) return null;
+  // The same ID their session token will carry.
+  const earlier = user.publicMetadata.earlierAccountId;
+  return typeof earlier === "string" && earlier ? earlier : user.externalId || user.id;
+}
+
 /**
  * Ends every sign-in of one person, except `keep`. Their phones notice within
  * about a minute, when the current short-lived token runs out.

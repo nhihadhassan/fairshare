@@ -55,7 +55,7 @@ vi.mock("@clerk/backend", () => ({
 }));
 
 import { HttpError } from "../api/_lib/http.js";
-import { applyMutationCommand, resolveWorkspaceSession } from "../api/_lib/workspace.js";
+import { applyMutationCommand, connectAccount, removeAccess, resolveWorkspaceSession } from "../api/_lib/workspace.js";
 
 function envelope(): WorkspaceEnvelopeV3 {
   return {
@@ -107,6 +107,46 @@ describe("Clerk and Blob workspace integration", () => {
   it("finds the invitation of someone moved to the live setup before first opening the app", async () => {
     expect((await resolveWorkspaceSession("moved-sam")).session).toMatchObject({ accountId: "moved-sam", personId: "person-sam", role: "member" });
     await expect(resolveWorkspaceSession("moved-nobody")).rejects.toMatchObject({ status: 403 });
+  });
+
+  describe("who has access", () => {
+    const sam = () => memory.envelope!.state.people.find((person) => person.id === "person-sam")!;
+    beforeEach(async () => {
+      memory.personClaim = "person-sam";
+      await resolveWorkspaceSession("account-sam");
+    });
+
+    it("removes someone for good, even though their old invitation is still on their account", async () => {
+      const costs = memory.envelope!.state.expenses.length;
+      memory.failNextWrite = true;
+      expect(await removeAccess("account-owner", "person-sam")).toEqual(["account-sam"]);
+      expect(sam().claimed).toBe(false);
+      expect(memory.envelope!.state.expenses).toHaveLength(costs);
+      await expect(resolveWorkspaceSession("account-sam")).rejects.toMatchObject({ status: 403 });
+      await expect(removeAccess("account-owner", "person-sam")).rejects.toMatchObject({ status: 404 });
+    });
+
+    it("lets a new account take the place of a removed one, and gives access back", async () => {
+      await removeAccess("account-owner", "person-sam");
+      expect((await resolveWorkspaceSession("account-sam-new")).session.personId).toBe("person-sam");
+      await expect(connectAccount("account-owner", "person-sam", "account-sam")).rejects.toMatchObject({ status: 409 });
+      await removeAccess("account-owner", "person-sam");
+      await connectAccount("account-owner", "person-sam", "account-sam");
+      expect(sam().claimed).toBe(true);
+      expect((await resolveWorkspaceSession("account-sam")).session).toMatchObject({ personId: "person-sam", role: "member" });
+      await expect(resolveWorkspaceSession("account-sam-new")).rejects.toMatchObject({ status: 403 });
+    });
+
+    it("never touches the owner, and only the owner can do it", async () => {
+      await resolveWorkspaceSession("account-owner");
+      const other = memory.envelope!.state.people.find((person) => !["me", "person-sam"].includes(person.id))!.id;
+      await expect(removeAccess("account-owner", "me")).rejects.toMatchObject({ status: 409 });
+      await expect(connectAccount("account-owner", "me", "account-x")).rejects.toMatchObject({ status: 409 });
+      await expect(connectAccount("account-owner", other, "account-owner")).rejects.toMatchObject({ status: 409 });
+      await expect(connectAccount("account-owner", other, "account-sam")).rejects.toMatchObject({ status: 409 });
+      await expect(removeAccess("account-sam", "me")).rejects.toMatchObject({ status: 403 });
+      await expect(connectAccount("account-sam", other, "account-x")).rejects.toMatchObject({ status: 403 });
+    });
   });
 
   it("retries one ETag race and applies a mutation once", async () => {
