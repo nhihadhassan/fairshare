@@ -5,7 +5,7 @@ import App, { AuthenticatedProduct } from "./App";
 
 vi.mock("@clerk/react", () => ({
   ClerkProvider: () => null,
-  SignIn: () => null,
+  SignIn: ({ withSignUp }: { withSignUp?: boolean }) => <i data-sign-up-here={String(Boolean(withSignUp))} />,
   UserButton: () => null,
   useAuth: () => ({ isLoaded: true, isSignedIn: false, userId: null }),
   useClerk: () => ({ status: "ready" }),
@@ -33,4 +33,8 @@ describe("the site footer", () => {
     }
     expect(markup).toContain('<span aria-current="true">FairShare, shared expenses</span>');
   });
+});
+
+it.each(["/", "/join"])("keeps creating an account on FairShare at %s", (path) => {
+  expect(signedOut(path)).toContain('data-sign-up-here="true"');
 });

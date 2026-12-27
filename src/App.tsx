@@ -110,9 +110,10 @@ function AuthShell({ joining = false }: { joining?: boolean }) {
           {joining && <p className="muted-copy">One account belongs to one person. The invitation expires after seven days.</p>}
         </section>
         <div>
+          {/* Without withSignUp, "Sign up" leaves for Clerk's own page. */}
           {joining
-            ? <SignIn routing="path" path="/join" />
-            : <SignIn routing="hash" />}
+            ? <SignIn withSignUp routing="path" path="/join" />
+            : <SignIn withSignUp routing="hash" />}
           <p className="auth-legal"><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></p>
         </div>
       </main>
