@@ -3,6 +3,7 @@ import { UserButton } from "@clerk/react";
 import { matchPath, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { hasReachedCloud, useStore } from "../store";
 import { useRefreshRates } from "../fx";
+import { useRepeats } from "../useRepeats";
 import { balancesWith, buildLedgersByCurrency } from "../utils/balances";
 import { formatMoney } from "../utils/money";
 import { Avatar } from "./Avatar";
@@ -26,6 +27,7 @@ export function Layout() {
   const { state, peopleById, currentPersonId, session, undo, cloud, getToken, requestSignOut, leaveSample } = useStore();
   const { pathname } = useLocation();
   useRefreshRates(state.expenses);
+  useRepeats();
   const [addingFriend, setAddingFriend] = useState(false);
   const [addingGroup, setAddingGroup] = useState(false);
   const [addingExpense, setAddingExpense] = useState(false);
@@ -271,7 +273,7 @@ export function Layout() {
       {undo && (
         <div className="undo-toast" role="status">
           <span>{undo.message}</span>
-          <button type="button" onClick={undo.run}>Undo</button>
+          {undo.run && <button type="button" onClick={undo.run}>Undo</button>}
         </div>
       )}
 

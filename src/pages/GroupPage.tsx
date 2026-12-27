@@ -12,7 +12,7 @@ import {
 import { formatMoney } from "../utils/money";
 import { groupCurrency } from "../utils/currency";
 import { Avatar } from "../components/Avatar";
-import { ExpenseList } from "../components/ExpenseList";
+import { CostsView } from "../components/CostsView";
 import { DeferredAddExpenseModal, preloadAddExpenseModal } from "../components/DeferredAddExpenseModal";
 import { tripDates } from "../utils/dates";
 import { SettleUpModal } from "../components/SettleUpModal";
@@ -138,7 +138,7 @@ export function GroupPage() {
           tabIndex={0}
           hidden={activeTab !== "expenses"}
         >
-          {activeTab === "expenses" && <ExpenseList expenses={expenses} settlements={settlements} emptyMessage="No expenses yet." readOnly={group.status === "closed"} />}
+          {activeTab === "expenses" && <CostsView groupId={group.id} expenses={expenses} settlements={settlements} readOnly={group.status === "closed"} />}
         </section>
         <section
           id={`${tabsId}-discussion-panel`}

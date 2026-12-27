@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useStore } from "../store";
 import { buildLedger, netBalances } from "../utils/balances";
@@ -11,10 +11,13 @@ import { tripPins } from "../mapPins";
 import { GroupModal } from "../components/GroupModal";
 import { GroupBadge } from "../components/Icons";
 
+const ImportModal = lazy(() => import("../components/ImportModal").then((module) => ({ default: module.ImportModal })));
+
 export function GroupsPage() {
   const { state, peopleById, currentPersonId } = useStore();
   const [addingGroup, setAddingGroup] = useState(false);
   const [addingExpenseFor, setAddingExpenseFor] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const [globe, setGlobe] = useState(false);
   const [showClosed, setShowClosed] = useState(false);
 
@@ -41,6 +44,7 @@ export function GroupsPage() {
               {showClosed ? "Show open groups" : `Closed groups (${state.groups.filter((group) => group.status === "closed").length})`}
             </button>
             {tripPins(state).length > 0 && <button className="btn btn-secondary" onClick={() => setGlobe(true)}>On a globe</button>}
+            <button className="btn btn-secondary" onClick={() => setImporting(true)}>Bring in from Splitwise</button>
             <button className="btn btn-primary" onClick={() => setAddingGroup(true)}>New group</button>
           </div>
         </div>
@@ -103,6 +107,7 @@ export function GroupsPage() {
         )}
       </main>
       {globe && <GlobeModal onClose={() => setGlobe(false)} />}
+      {importing && <Suspense fallback={null}><ImportModal onClose={() => setImporting(false)} /></Suspense>}
       {addingGroup && <GroupModal onClose={() => setAddingGroup(false)} />}
       {addingExpenseFor && (
         <DeferredAddExpenseModal groupId={addingExpenseFor} onClose={() => setAddingExpenseFor(null)} />

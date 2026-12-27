@@ -8,7 +8,10 @@ import type {
   MutationCommand,
   ReceiptAttachment,
   Person,
+  RemovedItem,
+  Repeat,
   Settlement,
+  UsualSplit,
   TripItem,
   SessionProfile,
 } from "./types.js";
@@ -18,11 +21,17 @@ import {
   tripIdForGroup,
 } from "./reconciliation.js";
 import { withPickedShares } from "./picks.js";
+import { dueTurns, nextTurn } from "./repeats.js";
 import { convertMinor, hasOriginalSplits, identityFx, normalizedCurrency } from "./utils/currency.js";
 import { buildLedger, rawDebts, simplifyDebts } from "./utils/balances.js";
 import { isValidCalendarDate } from "./utils/dates.js";
 
 const ACTIVITY_LIMIT = 1_000;
+
+export const REMOVED_FOR_DAYS = 30;
+const REMOVED_LIMIT = 100;
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const removedId = (item: RemovedItem) => (item.expense ?? item.settlement)!.id;
 
 /** An item saved before change ids existed. */
 export const NO_CHANGE_ID = "none";
@@ -35,6 +44,11 @@ export type MutationKind = "add" | "item" | "strict";
 
 export const MUTATION_KINDS: Record<FinancialMutation["type"], MutationKind> = {
   addExpense: "add",
+  restoreRemoved: "add",
+  makeRepeats: "add",
+  addCosts: "add",
+  // Nobody loses money when two people choose at once, so the last choice stands.
+  setUsualSplit: "add",
   addSettlement: "add",
   pickItems: "add",
   confirmSettlement: "add",
@@ -147,6 +161,43 @@ function validateExpenseReferences(state: AppState, expense: Expense): void {
   }
   if (expense.originalAmountMinor != null && (!Number.isInteger(expense.originalAmountMinor) || expense.originalAmountMinor <= 0)) throw new Error("Original amount must be a positive number of minor units.");
   if (expense.fx && !/^\d+(?:\.\d+)?$/.test(expense.fx.rate)) throw new Error("Expense FX rate is invalid.");
+}
+
+const dayOf = (time: number) => new Date(time).toISOString().slice(0, 10);
+const later = (a: string, b: string) => (a > b ? a : b);
+
+/**
+ * Turning it on never adds costs for days gone by, whatever date the first one has.
+ * Changing its date or how often keeps to the turn that was coming, so no month is charged twice.
+ */
+function repeatFor({ repeat, date }: Expense, home: string, original: string, now: number, before?: Expense): Repeat | undefined {
+  if (!repeat) return undefined;
+  if (home !== original) throw new Error("A cost in another currency can't repeat, because its rate changes. Enter it in the group's currency.");
+  const previous = before?.repeat;
+  let through = later(date, dayOf(now));
+  if (previous && previous.every === repeat.every && before.date === date) through = previous.through;
+  else if (previous) {
+    const coming = nextTurn({ date: before.date, repeat: { every: previous.every, through: previous.through } })!;
+    through = later(previous.through, dayOf(Date.parse(`${coming}T00:00:00Z`) - DAY_MS));
+  }
+  return { every: repeat.every, through, ...(repeat.until && { until: repeat.until }) };
+}
+
+const stillKept = (removed: RemovedItem[], now: number) => removed.filter((item) => now - item.at < REMOVED_FOR_DAYS * DAY_MS);
+
+/** Keeps what was just deleted. */
+function withRemoved(state: AppState, item: Omit<RemovedItem, "by" | "at">, by: string, at: number): RemovedItem[] {
+  const id = removedId({ ...item, by, at });
+  return [...(state.removed ?? []).filter((kept) => removedId(kept) !== id), { ...item, by, at }].slice(-REMOVED_LIMIT);
+}
+
+export function usualSplitProblem(split: UsualSplit, group: Pick<Group, "memberIds">): string | null {
+  const people = new Set(split.parts.map((part) => part.personId));
+  if (people.size !== split.parts.length || people.size < 2 || split.parts.some((part) => !group.memberIds.includes(part.personId))) return "The usual split must be between people in the group.";
+  if (split.parts.some(({ value }) => !Number.isFinite(value) || value < 0 || value > 10_000)) return "Enter a valid split.";
+  const sum = split.parts.reduce((total, part) => total + part.value, 0);
+  if (sum <= 0 || (split.method === "percentage" && Math.abs(sum - 100) > 0.001)) return "The percentages must add up to 100%.";
+  return null;
 }
 
 /** Shares typed in another currency must agree with the rate, the total and the home-currency shares. */
@@ -262,6 +313,8 @@ function tripItemFields(item: TripItem) {
 }
 
 function eventFor(
+  /** As it was before the change. */
+  state: AppState,
   mutation: FinancialMutation,
   actorPersonId: string,
   now: number,
@@ -272,12 +325,24 @@ function eventFor(
     case "updateExpense":
     case "updateLinkedExpense":
       return { id: `activity:${mutation.expense.id}:updated:${now}`, kind: "expense-updated", actorPersonId, groupId: mutation.expense.groupId, entityId: mutation.expense.id, summary: `Updated ${mutation.expense.description}`, createdAt: now };
-    case "deleteExpense":
-      return { id: `activity:${mutation.expenseId}:deleted:${now}`, kind: "expense-deleted", actorPersonId, groupId: null, entityId: mutation.expenseId, summary: "Removed an expense", createdAt: now };
+    case "deleteExpense": {
+      const removed = state.expenses.find((expense) => expense.id === mutation.expenseId);
+      return { id: `activity:${mutation.expenseId}:deleted:${now}`, kind: "expense-deleted", actorPersonId, groupId: removed?.groupId ?? null, entityId: mutation.expenseId, summary: `Removed ${removed?.description ?? "an expense"}`, createdAt: now };
+    }
+    case "restoreRemoved": {
+      const back = state.removed?.find((item) => removedId(item) === mutation.id);
+      return back ? { id: `activity:${mutation.id}:restored:${now}`, kind: "expense-updated", actorPersonId, groupId: (back.expense ?? back.settlement)!.groupId, entityId: mutation.id, summary: `Restored ${back.expense?.description ?? "a payment"}`, createdAt: now } : null;
+    }
+    case "addCosts": {
+      const total = mutation.expenses.length + mutation.settlements.length;
+      return { id: `activity:${mutation.groupId}:brought:${now}`, kind: "group-updated", actorPersonId, groupId: mutation.groupId, entityId: mutation.groupId, summary: `Brought in ${total} ${total === 1 ? "entry" : "entries"} from another app`, createdAt: now };
+    }
+    case "setUsualSplit":
+      return { id: `activity:${mutation.groupId}:split:${now}`, kind: "group-updated", actorPersonId, groupId: mutation.groupId, entityId: mutation.groupId, summary: `${mutation.split ? "Changed" : "Removed"} the usual split`, createdAt: now };
     case "addSettlement":
       return { id: `activity:${mutation.settlement.id}:created`, kind: "settlement-created", actorPersonId, groupId: mutation.settlement.groupId, entityId: mutation.settlement.id, summary: "Recorded a settlement", createdAt: now };
     case "deleteSettlement":
-      return { id: `activity:${mutation.settlementId}:deleted:${now}`, kind: "settlement-deleted", actorPersonId, groupId: null, entityId: mutation.settlementId, summary: "Removed a settlement", createdAt: now };
+      return { id: `activity:${mutation.settlementId}:deleted:${now}`, kind: "settlement-deleted", actorPersonId, groupId: state.settlements.find((item) => item.id === mutation.settlementId)?.groupId ?? null, entityId: mutation.settlementId, summary: "Removed a settlement", createdAt: now };
     case "addGroup":
       return { id: `activity:${mutation.group.id}:created`, kind: "group-created", actorPersonId, groupId: mutation.group.id, entityId: mutation.group.id, summary: `Created ${mutation.group.name}`, createdAt: now };
     case "updateGroup": {
@@ -297,6 +362,7 @@ function eventFor(
     case "confirmSettlement":
     case "setPayPal":
     case "pickItems":
+    case "makeRepeats":
       return null;
   }
 }
@@ -323,7 +389,7 @@ export function applyFinancialMutation(
     case "addGroup":
       if (state.groups.some((group) => group.id === mutation.group.id)) return state;
       validateGroupReferences(state, mutation.group);
-      next = { ...state, groups: [...state.groups, stamped({ ...mutation.group, homeCurrency: normalizedCurrency(mutation.group.homeCurrency ?? state.defaultCurrency), createdBy: actorPersonId }, changeId)] };
+      next = { ...state, groups: [...state.groups, stamped({ ...mutation.group, usualSplit: undefined, homeCurrency: normalizedCurrency(mutation.group.homeCurrency ?? state.defaultCurrency), createdBy: actorPersonId }, changeId)] };
       break;
     case "updateGroup": {
       const previous = state.groups.find((group) => group.id === mutation.group.id);
@@ -337,7 +403,7 @@ export function applyFinancialMutation(
       );
       if (removedMemberHasHistory) throw new Error("Members with expense or payment history cannot be removed from the group.");
       const hasFinancialHistory = state.expenses.some((expense) => expense.groupId === previous.id) || state.settlements.some((settlement) => settlement.groupId === previous.id);
-      const group = stamped({ ...mutation.group, homeCurrency: normalizedCurrency(mutation.group.homeCurrency ?? previous.homeCurrency ?? state.defaultCurrency), dailyBudget: mutation.group.dailyBudget ?? previous.dailyBudget, createdAt: previous.createdAt, createdBy: previous.createdBy }, changeId, previous);
+      const group = stamped({ ...mutation.group, homeCurrency: normalizedCurrency(mutation.group.homeCurrency ?? previous.homeCurrency ?? state.defaultCurrency), dailyBudget: mutation.group.dailyBudget ?? previous.dailyBudget, usualSplit: previous.usualSplit && !usualSplitProblem(previous.usualSplit, mutation.group) ? previous.usualSplit : undefined, createdAt: previous.createdAt, createdBy: previous.createdBy }, changeId, previous);
       if (hasFinancialHistory && group.homeCurrency !== normalizedCurrency(previous.homeCurrency ?? state.defaultCurrency)) throw new Error("A group's home currency locks after its first expense or settlement.");
       next = { ...state, groups: state.groups.map((item) => item.id === group.id ? group : item) };
       break;
@@ -354,6 +420,7 @@ export function applyFinancialMutation(
         expenses: state.expenses.filter((expense) => expense.groupId !== mutation.groupId),
         settlements: state.settlements.filter((settlement) => settlement.groupId !== mutation.groupId),
         ...(state.tripItems && { tripItems: state.tripItems.filter((item) => item.groupId !== mutation.groupId) }),
+        ...(state.removed && { removed: state.removed.filter((item) => (item.expense ?? item.settlement)!.groupId !== mutation.groupId) }),
         reconciliation,
       };
       break;
@@ -366,7 +433,7 @@ export function applyFinancialMutation(
       const homeCurrency = normalizedCurrency(mutation.expense.homeCurrency ?? groupCurrency);
       const originalCurrency = normalizedCurrency(mutation.expense.originalCurrency ?? homeCurrency);
       validateOriginalSplits(mutation.expense, homeCurrency, originalCurrency, mutation.expense.originalAmountMinor ?? mutation.expense.amount);
-      const expense = stamped(withPickedShares({ ...mutation.expense, homeCurrency, originalCurrency, originalAmountMinor: mutation.expense.originalAmountMinor ?? mutation.expense.amount, fx: mutation.expense.fx ?? identityFx(originalCurrency, mutation.expense.date), createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }), changeId);
+      const expense = stamped(withPickedShares({ ...mutation.expense, homeCurrency, originalCurrency, originalAmountMinor: mutation.expense.originalAmountMinor ?? mutation.expense.amount, fx: mutation.expense.fx ?? identityFx(originalCurrency, mutation.expense.date), repeat: repeatFor(mutation.expense, homeCurrency, originalCurrency, now), repeatOf: undefined, createdBy: actorPersonId, updatedBy: actorPersonId, updatedAt: now }), changeId);
       next = {
         ...state,
         expenses: [...state.expenses, expense],
@@ -387,7 +454,7 @@ export function applyFinancialMutation(
         ? mutation.expense.fx?.source === "identity" ? mutation.expense.fx : identityFx(originalCurrency, mutation.expense.date)
         : mutation.expense.fx ?? kept?.fx ?? identityFx(originalCurrency, mutation.expense.date);
       validateOriginalSplits(mutation.expense, homeCurrency, originalCurrency, originalAmountMinor, previous);
-      const expense = withPickedShares({ ...mutation.expense, picks: picksAfterEdit(mutation.expense, previous), homeCurrency, originalCurrency, originalAmountMinor, fx, receipt: receiptAfterEdit(mutation, previous.receipt), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now });
+      const expense = withPickedShares({ ...mutation.expense, picks: picksAfterEdit(mutation.expense, previous), homeCurrency, originalCurrency, originalAmountMinor, fx, repeat: repeatFor(mutation.expense, homeCurrency, originalCurrency, now, previous), repeatOf: previous.repeatOf, receipt: receiptAfterEdit(mutation, previous.receipt), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now });
       const saved = stamped(expense, changeId, previous);
       next = {
         ...state,
@@ -403,7 +470,7 @@ export function applyFinancialMutation(
       if (!previous) throw new Error("Expense not found.");
       const { homeCurrency, originalCurrency, kept } = resolveCurrencies(state, mutation.expense, previous);
       validateOriginalSplits(mutation.expense, homeCurrency, originalCurrency, mutation.expense.originalAmountMinor ?? kept?.originalAmountMinor ?? mutation.expense.amount, previous);
-      const expense = stamped({ ...withPickedShares({ ...mutation.expense, picks: picksAfterEdit(mutation.expense, previous) }), receipt: receiptAfterEdit(mutation, previous.receipt), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now }, changeId, previous);
+      const expense = stamped({ ...withPickedShares({ ...mutation.expense, picks: picksAfterEdit(mutation.expense, previous) }), repeat: previous.repeat, repeatOf: previous.repeatOf, receipt: receiptAfterEdit(mutation, previous.receipt), createdAt: previous.createdAt, createdBy: previous.createdBy, updatedBy: actorPersonId, updatedAt: now }, changeId, previous);
       next = {
         ...state,
         expenses: state.expenses.map((item) => item.id === expense.id ? expense : item),
@@ -438,13 +505,77 @@ export function applyFinancialMutation(
         ? appendActivity(next, { id: `activity:${previous.id}:receipt:${mutation.receipt.id}`, kind: "expense-updated", actorPersonId, groupId: previous.groupId, entityId: previous.id, summary: `${previous.receipt ? "Replaced" : "Added"} the receipt photo for ${previous.description}`, createdAt: now })
         : next;
     }
-    case "deleteExpense":
+    case "deleteExpense": {
+      const expense = state.expenses.find((item) => item.id === mutation.expenseId);
       next = {
         ...state,
-        expenses: state.expenses.filter((expense) => expense.id !== mutation.expenseId),
+        expenses: state.expenses.filter((item) => item !== expense),
+        ...(expense && { removed: withRemoved(state, { expense }, actorPersonId, now) }),
         reconciliation: removeExpenseFromReconciliation(state.reconciliation, mutation.expenseId),
       };
       break;
+    }
+    case "restoreRemoved": {
+      // Two people can put the same thing back.
+      if (state.expenses.some((item) => item.id === mutation.id) || state.settlements.some((item) => item.id === mutation.id)) return state;
+      const kept = state.removed?.find((item) => removedId(item) === mutation.id);
+      if (!kept) throw new Error(`This is no longer kept. Deleted costs can be put back for ${REMOVED_FOR_DAYS} days.`);
+      const removed = state.removed!.filter((item) => item !== kept);
+      if (kept.expense) {
+        validateExpenseReferences(state, kept.expense);
+        const { repeat } = kept.expense;
+        // Turns missed while it was gone are not made up for.
+        const expense = stamped({ ...kept.expense, ...(repeat && { repeat: { ...repeat, through: later(repeat.through, dayOf(now)) } }) }, changeId);
+        const expenses = [...state.expenses, expense];
+        next = { ...state, removed, expenses, reconciliation: syncExpenseToReconciliation(state.reconciliation, expense, expenses) };
+      } else {
+        const settlement = kept.settlement!;
+        validateSettlementReferences(state, settlement.fromId, settlement.toId, settlement.groupId);
+        next = { ...state, removed, settlements: [...state.settlements, stamped(settlement, changeId)] };
+      }
+      break;
+    }
+    case "makeRepeats": {
+      const source = state.expenses.find((item) => item.id === mutation.expenseId);
+      if (!source?.repeat || state.groups.find((group) => group.id === source.groupId)?.status === "closed") return state;
+      // A phone with the wrong date must not add next year's rent. Fourteen hours covers every time zone.
+      const latest = dayOf(now + 14 * 60 * 60 * 1000);
+      const due = dueTurns(source, mutation.upTo < latest ? mutation.upTo : latest);
+      if (!due.length) return state;
+      const { repeat, receipt: _photo, picks: _picks, fiscalUrl: _link, tripItemId: _place, lastChangeId: _change, updatedAt: _at, updatedBy: _by, ...kept } = source;
+      const known = new Set(state.expenses.map((item) => item.id));
+      const made = due.map((date): Expense => stamped<Expense>({ ...kept, id: `${source.id}~${date}`, date, fx: identityFx(normalizedCurrency(source.homeCurrency), date), repeatOf: source.id, createdAt: now }, changeId)).filter((item) => !known.has(item.id));
+      const expenses = [...state.expenses.map((item) => item === source ? { ...source, repeat: { ...repeat, through: due[due.length - 1] } } : item), ...made];
+      next = { ...state, expenses, reconciliation: made.reduce((current, expense) => syncExpenseToReconciliation(current, expense, expenses), state.reconciliation) };
+      break;
+    }
+    case "addCosts": {
+      if ([...mutation.expenses, ...mutation.settlements].some((item) => item.groupId !== mutation.groupId)) throw new Error("Everything brought in must belong to the same group.");
+      const added = [
+        ...mutation.expenses.map((expense): FinancialMutation => ({ type: "addExpense", expense: { ...expense, receipt: undefined, repeat: undefined } })),
+        ...mutation.settlements.map((settlement): FinancialMutation => ({ type: "addSettlement", settlement })),
+      ].reduce((current, one) => applyFinancialMutation(current, one, actorPersonId, now, changeId), state);
+      if (added === state) return state;
+      const fresh = new Set(mutation.settlements.map((item) => item.id));
+      const before = new Set(state.settlements.map((item) => item.id));
+      next = {
+        ...added,
+        // Paid and done long ago, so nobody is asked whether it arrived.
+        settlements: added.settlements.map((item) => fresh.has(item.id) && !before.has(item.id) ? { ...item, received: item.received === undefined ? undefined : true } : item),
+        // One line for all of it.
+        financialActivity: state.financialActivity,
+      };
+      break;
+    }
+    case "setUsualSplit": {
+      const group = state.groups.find((item) => item.id === mutation.groupId);
+      if (!group) throw new Error("Group was not found.");
+      const problem = mutation.split && usualSplitProblem(mutation.split, group);
+      if (problem) throw new Error(problem);
+      const usualSplit = mutation.split && { method: mutation.split.method, parts: mutation.split.parts.map(({ personId, value }) => ({ personId, value })) };
+      next = { ...state, groups: state.groups.map((item) => item === group ? { ...item, usualSplit } : item) };
+      break;
+    }
     case "addSettlement": {
       if (state.settlements.some((settlement) => settlement.id === mutation.settlement.id)) return state;
       if (!Number.isInteger(mutation.settlement.amount) || mutation.settlement.amount <= 0) throw new Error("Settlement amount must be a positive number of cents.");
@@ -469,9 +600,11 @@ export function applyFinancialMutation(
       if (mutation.name !== undefined && !isPayPalName(mutation.name)) throw new Error("That is not a PayPal.Me name.");
       next = { ...state, people: state.people.map((person) => person.id === actorPersonId ? { ...withoutPayPal(person), ...(mutation.name && { payPal: mutation.name }) } : person) };
       break;
-    case "deleteSettlement":
-      next = { ...state, settlements: state.settlements.filter((settlement) => settlement.id !== mutation.settlementId) };
+    case "deleteSettlement": {
+      const settlement = state.settlements.find((item) => item.id === mutation.settlementId);
+      next = { ...state, settlements: state.settlements.filter((item) => item !== settlement), ...(settlement && { removed: withRemoved(state, { settlement }, actorPersonId, now) }) };
       break;
+    }
     case "setTripStatus": {
       const group = state.groups.find((item) => item.id === mutation.groupId);
       if (!group) throw new Error("Group was not found.");
@@ -559,5 +692,7 @@ export function applyFinancialMutation(
       throw new Error(`Unknown change type: ${(unknown as { type?: unknown }).type}.`);
     }
   }
-  return appendActivity(next, eventFor(mutation, actorPersonId, now));
+  // Whatever the change was, deleted things go when their time is up.
+  if (next.removed && stillKept(next.removed, now).length < next.removed.length) next = { ...next, removed: stillKept(next.removed, now) };
+  return appendActivity(next, eventFor(state, mutation, actorPersonId, now));
 }

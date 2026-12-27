@@ -6,7 +6,7 @@ import { Avatar } from "../components/Avatar";
 import { DailyBudgetCard } from "../components/DailyBudgetCard";
 import { DeferredAddExpenseModal } from "../components/DeferredAddExpenseModal";
 import { DeferredMap } from "../components/DeferredMap";
-import { ExpenseList } from "../components/ExpenseList";
+import { CostsView } from "../components/CostsView";
 import { GroupSettings } from "../components/GroupSettings";
 import { CategoryIcon, GroupBadge, PaymentIcon } from "../components/Icons";
 import { Modal } from "../components/Modal";
@@ -103,7 +103,7 @@ function Trip({ group }: { group: Group }) {
         {view === "places" && <Suspense fallback={<div className="route-loading" role="status">Opening places…</div>}><PlacesView group={group} /></Suspense>}
         {view === "costs" && <>
           <h2 className="trip-title">All costs</h2>
-          <ExpenseList expenses={expenses} settlements={settlements} emptyMessage="No costs yet." readOnly={closed} openFirst={opened} />
+          <CostsView groupId={group.id} expenses={expenses} settlements={settlements} readOnly={closed} openFirst={opened} />
         </>}
         {view === "balances" && <Balances group={group} expenses={expenses} />}
         {view === "recap" && <Suspense fallback={<div className="route-loading" role="status">Looking back…</div>}><RecapView group={group} /></Suspense>}
@@ -113,7 +113,7 @@ function Trip({ group }: { group: Group }) {
         </>}
       </div>
 
-      {view !== "places" && <SideMap group={group} />}
+      {view !== "places" && view !== "costs" && <SideMap group={group} />}
       {switching && <SwitchGroup current={group.id} onClose={() => setSwitching(false)} />}
     </main>
   );

@@ -37,7 +37,7 @@ vi.mock("../api/_lib/auth.js", () => ({
 
 const { createSpace, deleteSpace } = await import("../api/_lib/spaces.js");
 const { readWorkspace } = await import("../api/_lib/workspace.js");
-const { saveLedger, spacesOf } = await import("../api/_lib/ledgerDatabase.js");
+const { pack, saveLedger, spacesOf } = await import("../api/_lib/ledgerDatabase.js");
 // @ts-expect-error A plain script, without types.
 const { run } = await import("../scripts/ledger-database.mjs");
 type Endpoint = { fetch(request: Request): Promise<Response> };
@@ -86,7 +86,7 @@ const cost = (id: string, receipt?: unknown) => ({ type: "addExpense", expense: 
 const photo = (space: string | undefined, account: string, id: string) => ({ id, storagePath: receiptPath(space, account, id), fileName: "r.webp", mimeType: "image/webp", sizeBytes: 1, width: 10, height: 10, createdAt: 1, createdBy: "me" });
 const say = (account: string, body: string, space?: string) => ask(account, "social", { method: "POST", body: { action: "create", groupId: "group-coast", scope: "group", body }, space });
 const setting = (sql: string) => query(`update fairshare.settings set ${sql}`);
-const ledgers = async () => (await query("select id, revision, envelope::text as ledger from fairshare.spaces order by id")).rows;
+const ledgers = async () => (await query("select id, revision, packed as ledger from fairshare.spaces order by id")).rows;
 
 beforeAll(async () => {
   if (real && !["127.0.0.1", "localhost"].includes(new URL(real).hostname)) throw new Error("TEST_DATABASE_URL must be on this machine: the tests erase it.");
@@ -285,7 +285,7 @@ describe("two unrelated spaces", () => {
 describe("limits, for owners too", () => {
   it("stop a ledger that is full, but never making it smaller", async () => {
     await send(KIT, cost("small"), second);
-    await query("update fairshare.spaces set max_ledger_bytes = octet_length(envelope::text) where id = $1", [second]);
+    await query("update fairshare.spaces set max_ledger_bytes = ledger_bytes where id = $1", [second]);
     expect(await send(KIT, cost("one-more"), second)).toMatchObject({ status: 413, body: { code: "invalid", error: expect.stringContaining("full") } });
     const { expenses } = (await open(KIT)).state;
     const without = await ask(KIT, "mutations", { method: "POST", space: second, body: change({ type: "deleteExpense", expenseId: "small" }, { basedOnChangeId: expenses[0].lastChangeId ?? "none" }) });
@@ -408,7 +408,7 @@ const invite = async (account = KIT, space: string | undefined = second, personI
 describe("someone who is in no space", () => {
   it("is told so without the first ledger being read, and can start one when allowed", async () => {
     // Reading this would fail, so an answer proves that it was not read.
-    await query("update fairshare.spaces set envelope = '{}' where id = 'first'");
+    await query("update fairshare.spaces set packed = 'broken' where id = 'first'");
     expect(await ask(LEE, "state")).toMatchObject({ status: 403, body: { code: "no-space" } });
     expect(await ask(LEE, "state", { space: "first" })).toMatchObject({ status: 403, body: { code: "no-space" } });
     expect((await spaces(LEE)).body).toEqual({ spaces: [], canStart: true });
@@ -484,8 +484,7 @@ describe("invitation links", () => {
     const { saveLedger } = await import("../api/_lib/ledgerDatabase.js");
     const { fingerprintOf } = await import("../api/_lib/workspace.js");
     const { token } = await invite();
-    const { rows: [{ envelope }] } = await query("select envelope from fairshare.spaces where id = $1", [second]);
-    const before = envelope as unknown as WorkspaceEnvelopeV3;
+    const { envelope: before } = await readWorkspace(second);
     const next = { ...before, revision: before.revision + 1, accountLinks: [...before.accountLinks, { accountId: LEE, personId: "person-sam", role: "member" as const, status: "active" as const, linkedAt: 1 }] };
     await query("update fairshare.invitations set expires_at = now() - interval '1 second'");
     await expect(saveLedger(next, before.revision, { kind: "acceptInvitation", personId: "person-sam", at: 1, invitation: fingerprintOf(token) }, second)).rejects.toThrow(/expired/);
@@ -494,7 +493,9 @@ describe("invitation links", () => {
 
   it("can't take the place of someone who joined another way meanwhile", async () => {
     const { token } = await invite(ALEX, "first", "person-jules");
-    await query("update fairshare.spaces set envelope = jsonb_set(envelope::jsonb, '{accountLinks}', (envelope::jsonb->'accountLinks') || '[{\"accountId\":\"account-jules\",\"personId\":\"person-jules\",\"role\":\"member\",\"status\":\"active\",\"linkedAt\":1}]') where id = 'first'");
+    const { envelope } = await readWorkspace("first");
+    const joined: WorkspaceEnvelopeV3 = { ...envelope, accountLinks: [...envelope.accountLinks, { accountId: "account-jules", personId: "person-jules", role: "member", status: "active", linkedAt: 1 }] };
+    await query("update fairshare.spaces set packed = $1 where id = 'first'", [await pack(JSON.stringify(joined))]);
     expect(await spaces(LEE, { action: "accept", token })).toMatchObject({ status: 409, body: { error: expect.stringContaining("already joined") } });
   });
 
@@ -562,6 +563,59 @@ describe("members", () => {
     expect(await status("sams-trip")).toBe(200);
     expect(await status("group-coast")).toBe(403);
     expect((await ask(SAM, "mutations", { method: "POST", body: change({ type: "deleteGroup", groupId: "sams-trip" }, { baseRevision: (await open(SAM)).revision }) })).status).toBe(403);
+  });
+});
+
+describe("putting back, repeating and bringing in", () => {
+  const settlement = (id: string, fromId: string, toId: string) => ({ id, fromId, toId, amount: 500, date: "2030-06-01", groupId: "group-coast", createdAt: 1, createdBy: "me" });
+  const secret = { ...cost("city-secret").expense, groupId: null, splits: [{ personId: "me", owes: 500, paid: 1_000 }, { personId: "person-jules", owes: 500, paid: 0 }] };
+
+  it("shows members only the deleted things they could see before, and lets nobody else reach them", async () => {
+    await send(ALEX, cost("shared"));
+    await send(ALEX, { type: "addExpense", expense: secret });
+    for (const expenseId of ["shared", "city-secret"]) {
+      const { lastChangeId } = (await open(ALEX)).state.expenses.find((item) => item.id === expenseId)!;
+      expect((await ask(ALEX, "mutations", { method: "POST", body: change({ type: "deleteExpense", expenseId }, { basedOnChangeId: lastChangeId }) })).status).toBe(200);
+    }
+    const seen = async (account: string) => (await open(account)).state.removed?.map((item) => item.expense?.id);
+    expect(await seen(ALEX)).toEqual(["shared", "city-secret"]);
+    expect(await seen(SAM)).toEqual(["shared"]);
+    expect((await send(SAM, { type: "restoreRemoved", id: "city-secret" })).status).toBe(403);
+    expect((await send(KIT, { type: "restoreRemoved", id: "shared" }, second)).status).toBe(404);
+    expect((await send(SAM, { type: "restoreRemoved", id: "shared" })).status).toBe(200);
+    expect((await open(ALEX)).state.expenses.some((item) => item.id === "shared")).toBe(true);
+  });
+
+  it("lets only whoever runs a group bring costs into it", async () => {
+    const bring = (settlements: unknown[]) => ({ type: "addCosts", groupId: "group-coast", expenses: [cost("brought").expense], settlements });
+    expect((await send(SAM, bring([settlement("forged", "person-sam", "me")]))).status).toBe(403);
+    expect((await send(ALEX, bring([settlement("true", "person-sam", "me")]))).status).toBe(200);
+    expect((await open(ALEX)).state.expenses.filter((item) => item.id === "brought")).toHaveLength(1);
+    expect((await send(ALEX, { ...bring([]), expenses: [{ ...secret, id: "elsewhere" }] })).status).toBe(400);
+    expect((await send(ALEX, { ...bring([]), expenses: Array.from({ length: 201 }, (_, index) => cost(`many-${index}`).expense) })).status).toBe(400);
+  });
+
+  it("adds a repeating cost once when two phones ask, and never for someone outside", async () => {
+    const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    await send(ALEX, { type: "addExpense", expense: { ...cost("rent").expense, date: day, repeat: { every: "week", through: "" } } });
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 7 * 86_400_000 });
+    try {
+      const upTo = new Date().toISOString().slice(0, 10);
+      const answers = await Promise.all([send(ALEX, { type: "makeRepeats", expenseId: "rent", upTo }), send(SAM, { type: "makeRepeats", expenseId: "rent", upTo })]);
+      expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      expect((await open(ALEX)).state.expenses.filter((item) => item.repeatOf === "rent")).toHaveLength(1);
+      expect((await send(KIT, { type: "makeRepeats", expenseId: "rent", upTo }, second)).status).toBe(200);
+      expect((await open(KIT)).state.expenses).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a usual split from someone outside the group", async () => {
+    const split = { method: "shares", parts: [{ personId: "me", value: 2 }, { personId: "person-sam", value: 1 }] };
+    expect((await send(SAM, { type: "setUsualSplit", groupId: "group-coast", split })).status).toBe(200);
+    expect((await send(ALEX, { type: "setUsualSplit", groupId: "group-coast", split: { ...split, method: "exact" } })).status).toBe(400);
+    expect((await send(KIT, { type: "setUsualSplit", groupId: "group-city" , split }, second)).status).toBe(404);
   });
 });
 

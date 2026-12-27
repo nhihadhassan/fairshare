@@ -32,6 +32,9 @@ export function blobToken(): string {
 const MAX_RECEIPT_BYTES = 1_000_000;
 const MAX_WORKSPACE_RECEIPT_BYTES = 512_000_000;
 
+/** Costs that can still be put back, with their photos. */
+const deletedExpenses = (state: WorkspaceEnvelopeV3["state"]) => (state.removed ?? []).flatMap((item) => item.expense ? [item.expense] : []);
+
 async function validateReceiptMutation(
   envelope: WorkspaceEnvelopeV3,
   accountId: string,
@@ -40,10 +43,6 @@ async function validateReceiptMutation(
   spaceId: string,
 ): Promise<{ command: MutationCommand; receiptUsageBytes: number; removedReceiptPaths: string[] }> {
   const mutation = command.mutation;
-  if (mutation.type === "deleteExpense") {
-    const receipt = envelope.state.expenses.find((expense) => expense.id === mutation.expenseId)?.receipt;
-    return { command, receiptUsageBytes: Math.max(0, envelope.receiptUsageBytes - (receipt?.sizeBytes ?? 0)), removedReceiptPaths: receipt ? [receipt.storagePath] : [] };
-  }
   if (mutation.type === "deleteGroup") {
     const receipts = envelope.state.expenses.filter((expense) => expense.groupId === mutation.groupId).flatMap((expense) => expense.receipt ? [expense.receipt] : []);
     return { command, receiptUsageBytes: Math.max(0, envelope.receiptUsageBytes - receipts.reduce((sum, receipt) => sum + receipt.sizeBytes, 0)), removedReceiptPaths: receipts.map((receipt) => receipt.storagePath) };
@@ -74,7 +73,7 @@ async function validateReceiptMutation(
     const { mimeType, sizeBytes, width, height, createdBy, createdAt } = previous;
     return { ...untouched, command: withReceipt({ ...receipt, mimeType, sizeBytes, width, height, createdBy, createdAt }) };
   }
-  const usedElsewhere = envelope.state.expenses.some((expense) => expense.id !== expenseId
+  const usedElsewhere = [...envelope.state.expenses, ...deletedExpenses(envelope.state)].some((expense) => expense.id !== expenseId
     && (expense.receipt?.id === receipt.id || expense.receipt?.storagePath === receipt.storagePath));
   if (usedElsewhere || receipt.storagePath !== receiptPath(spaceId, accountId, receipt.id) || receipt.createdBy !== personId || receipt.width > 1600 || receipt.height > 1600 || receipt.width < 1 || receipt.height < 1) {
     throw new HttpError(400, "Receipt attachment metadata is invalid.", "invalid");
@@ -400,6 +399,8 @@ export async function applyMutationCommand(accountId: string, command: MutationC
     throw new HttpError(400, "Mutation command is invalid.", "invalid");
   }
   validateMutation(command.mutation);
+  // A full ledger gives up what was deleted lately before it refuses anything.
+  let makeRoom = false;
   for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
     const stored = await resolveWorkspaceSession(accountId, spaceId);
     if (stored.envelope.appliedMutationIds.includes(command.id)) return stored.envelope;
@@ -427,16 +428,21 @@ export async function applyMutationCommand(accountId: string, command: MutationC
     } catch (error) {
       throw new HttpError(400, error instanceof Error ? error.message : "Financial mutation is invalid.", "invalid");
     }
+    if (makeRoom) state = { ...state, removed: undefined };
+    // A deleted cost's photo goes when the cost can no longer be put back.
+    const wanted = new Set([...state.expenses, ...deletedExpenses(state)].map((expense) => expense.receipt?.id));
+    const letGo = deletedExpenses(stored.envelope.state).flatMap(({ receipt }) => receipt && !wanted.has(receipt.id) ? [receipt] : []);
     const envelope: WorkspaceEnvelopeV3 = {
       ...stored.envelope,
       revision: stored.envelope.revision + 1,
       updatedAt: new Date().toISOString(),
       appliedMutationIds: [...stored.envelope.appliedMutationIds, command.id].slice(-MAX_MUTATION_IDS),
-      receiptUsageBytes: validated.receiptUsageBytes,
+      receiptUsageBytes: Math.max(0, validated.receiptUsageBytes - letGo.reduce((sum, receipt) => sum + receipt.sizeBytes, 0)),
       state,
     };
     const size = JSON.stringify(envelope.state).length;
     if (size > LEDGER_LIMIT && size > JSON.stringify(stored.envelope.state).length) {
+      if (state.removed?.length) { makeRoom = true; continue; }
       throw new HttpError(413, "The ledger is full, so nothing more can be added. Remove something first.", "invalid");
     }
     if (stored.session.role !== "owner") {
@@ -445,13 +451,14 @@ export async function applyMutationCommand(accountId: string, command: MutationC
     }
     try {
       await writeWorkspace(envelope, stored, { kind: command.mutation.type, personId: stored.session.personId, at: now, command: validated.command });
-      const removable = validated.removedReceiptPaths.filter((path) => isReceiptPath(path, spaceId));
+      const removable = [...validated.removedReceiptPaths, ...letGo.map((receipt) => receipt.storagePath)].filter((path) => isReceiptPath(path, spaceId));
       if (removable.length) {
         void del(removable, { token: blobToken() }).catch(() => undefined);
       }
       return envelope;
     } catch (error) {
-      if (!cameSecond(error)) throw error;
+      if (error instanceof HttpError && error.status === 413 && state.removed?.length) makeRoom = true;
+      else if (!cameSecond(error)) throw error;
     }
   }
   throw new HttpError(409, "The workspace is busy. Refresh and try again.", "busy");

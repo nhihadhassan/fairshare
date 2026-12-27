@@ -3951,3 +3951,307 @@ a.activity-row:hover {
   margin-inline: auto;
   border-radius: 16px;
 }
+
+/* ---- Finding, adding up and changing costs ---- */
+
+.cost-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-block: 14px;
+}
+
+.cost-tools input {
+  grid-column: 1 / -1;
+}
+
+:is(.cost-tools :is(input, select), .costs-bulk select, .import-people select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-sm);
+  padding: 0 12px;
+  color: var(--color-text-primary);
+  background: var(--color-bg-control);
+  font: inherit;
+  font-size: 16px;
+}
+
+@media (max-width: 480px) {
+  .cost-tools select {
+    padding: 0 2px;
+  }
+}
+
+.cost-found {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.spending, .recently-deleted) {
+  margin-block: 12px;
+  border-block: 1px solid var(--color-border-default);
+}
+
+:is(.spending, .recently-deleted) > summary {
+  min-height: 48px;
+  align-content: center;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+:is(.spending, .recently-deleted) :is(ul, p) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.costs .spending > ul {
+  margin-block: 12px 18px;
+}
+
+.spending li button {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  color: var(--color-text-primary);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.spending li button:hover {
+  background: var(--color-bg-subtle);
+}
+
+.spending li button[aria-pressed="true"] {
+  background: var(--color-bg-accent-selected);
+}
+
+.spending-label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.spending-label > span {
+  color: var(--color-text-secondary);
+}
+
+.spending-bar {
+  display: block;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 0 4px 4px 0;
+  background: var(--color-accent);
+}
+
+.recently-deleted li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 10px;
+}
+
+.recently-deleted li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:is(.recently-deleted, .import-people) small {
+  display: block;
+  color: var(--color-text-secondary);
+}
+
+.costs-desk {
+  display: grid;
+  align-items: start;
+  gap: 28px;
+}
+
+.costs-desk-open {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+}
+
+.costs-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.costs-table :is(th, td) {
+  border-bottom: 1px solid var(--color-border-default);
+  padding: 4px 10px;
+  text-align: left;
+}
+
+.costs-table :is(.costs-amount, .costs-share) {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.costs-table .costs-date {
+  white-space: nowrap;
+}
+
+.costs-table .costs-tick {
+  width: 40px;
+  padding-inline: 8px;
+}
+
+.costs-tick input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  vertical-align: middle;
+}
+
+.costs-table th button {
+  min-height: 40px;
+  border: 0;
+  padding: 0;
+  color: var(--color-text-secondary);
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.costs-table tbody tr:hover td {
+  background: var(--color-bg-subtle);
+}
+
+.costs-table tr.on td {
+  background: var(--color-bg-accent-selected);
+}
+
+.costs-table td small {
+  color: var(--color-text-secondary);
+}
+
+.costs-table :is(.cost-open, .cost-paid) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  padding: 0;
+  color: var(--color-text-primary);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.costs-table .cost-open {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.costs-table :is(.cost-open, .cost-paid) > svg {
+  flex: none;
+}
+
+.cost-paid > span:not(:first-child) {
+  flex: 1;
+}
+
+.costs-desk-open .costs-payer {
+  display: none;
+}
+
+.costs-bulk {
+  position: sticky;
+  z-index: 2;
+  top: 76px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  background: var(--color-bg-raised);
+}
+
+.costs-bulk strong {
+  flex: 1;
+}
+
+.costs-bulk select {
+  width: auto;
+}
+
+.costs-side {
+  position: sticky;
+  top: 92px;
+  max-height: calc(100dvh - 116px);
+  overflow-y: auto;
+}
+
+.costs-side > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.costs-side h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.import-people {
+  margin: 0 0 14px;
+  border: 0;
+  padding: 0;
+}
+
+.import-people legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.import-people label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+
+.usual-split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-block: 12px 16px;
+}
+
+.usual-split > span {
+  flex: 1 1 200px;
+}
+
+.first-steps .btn {
+  margin: 0 8px 8px 0;
+}
+
+.costs .costs-side .expense-detail {
+  margin: 0;
+  padding: 16px;
+}

@@ -3,6 +3,7 @@ import { isValidCalendarDate } from "../../src/utils/dates.js";
 import { isFiscalLink } from "../../src/fiscalReceipt.js";
 import { MAX_PICKS } from "../../src/picks.js";
 import { isPayPalName } from "../../src/utils/payPal.js";
+import { MAX_COSTS_AT_ONCE } from "../../src/splitwise.js";
 import { isWebLink } from "../../src/utils/webLink.js";
 import { HttpError } from "./http.js";
 
@@ -139,6 +140,11 @@ function expense(value: unknown): void {
   optional(item.receipt, "receipt", receipt);
   optional(item.receiptAllocation, "receipt allocation", receiptAllocation);
   optional(item.tripItemId, "place", required);
+  optional(item.repeat, "repeat", (value, f) => {
+    const repeat = object(value, f);
+    check(["week", "2weeks", "month", "year"].includes(repeat.every as string), f);
+    optional(repeat.until, "last day", date);
+  });
   optional(item.paidWith, "way of paying", (v, f) => check(["card", "pix", "cash", "pot"].includes(v as string), f));
   optional(item.fiscalUrl, "receipt link", (v, f) => check(isFiscalLink(v), f));
   optional(item.picks, "items", (value) => list(value, "items", MAX_PICKS).forEach((entry) => {
@@ -209,6 +215,28 @@ export function validateMutation(value: FinancialMutation): void {
       expense(mutation.expense);
       object(mutation.reconciliation, "reconciliation");
       return;
+    case "restoreRemoved": return required(mutation.id, "id");
+    case "makeRepeats":
+      required(mutation.expenseId, "expense id");
+      return date(mutation.upTo, "date");
+    case "addCosts": {
+      required(mutation.groupId, "group id");
+      const expenses = list(mutation.expenses, "costs", MAX_COSTS_AT_ONCE);
+      expenses.forEach(expense);
+      check(expenses.every((item) => (item as Fields).receipt == null), "receipt");
+      return list(mutation.settlements, "payments", MAX_COSTS_AT_ONCE).forEach(settlement);
+    }
+    case "setUsualSplit":
+      required(mutation.groupId, "group id");
+      return optional(mutation.split, "usual split", (value, f) => {
+        const split = object(value, f);
+        check(split.method === "percentage" || split.method === "shares", f);
+        list(split.parts, f, 200).forEach((entry) => {
+          const part = object(entry, f);
+          required(part.personId, "person");
+          number(part.value, "share");
+        });
+      });
     case "deleteExpense": return required(mutation.expenseId, "expense id");
     case "addSettlement": return settlement(mutation.settlement);
     case "deleteSettlement": return required(mutation.settlementId, "payment id");

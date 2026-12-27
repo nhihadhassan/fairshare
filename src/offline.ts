@@ -94,6 +94,10 @@ function describe(mutation: FinancialMutation, state: AppState): string {
     case "addExpense": return `Add “${mutation.expense.description}”, ${formatMoney(mutation.expense.amount, mutation.expense.homeCurrency)}`;
     case "updateExpense": return `Edit “${mutation.expense.description}”, ${formatMoney(mutation.expense.amount, mutation.expense.homeCurrency)}`;
     case "updateLinkedExpense": return `Edit “${mutation.expense.description}” from reconciliation`;
+    case "restoreRemoved": return "Put back something deleted";
+    case "makeRepeats": return `Add “${state.expenses.find((expense) => expense.id === mutation.expenseId)?.description ?? "a cost"}” again`;
+    case "addCosts": return `Bring in ${mutation.expenses.length + mutation.settlements.length} entries from another app`;
+    case "setUsualSplit": return `Usual split for “${state.groups.find((group) => group.id === mutation.groupId)?.name ?? "a group"}”`;
     case "deleteExpense": return `Delete “${named(item)?.description ?? "a cost"}”`;
     case "attachReceipt": return `Add a photo to “${named(item)?.description ?? "a cost"}”`;
     case "pickItems": return `Your items in “${named(item)?.description ?? "a cost"}”`;
@@ -121,6 +125,7 @@ function withoutChangeId(mutation: FinancialMutation): FinancialMutation {
   if ("group" in mutation) return { ...mutation, group: strip(mutation.group) };
   if ("settlement" in mutation) return { ...mutation, settlement: strip(mutation.settlement) };
   if ("item" in mutation) return { ...mutation, item: strip(mutation.item) };
+  if (mutation.type === "addCosts") return { ...mutation, expenses: mutation.expenses.map(strip), settlements: mutation.settlements.map(strip) };
   if ("items" in mutation) return { ...mutation, items: mutation.items.map(strip) };
   return mutation;
 }
@@ -180,6 +185,7 @@ export function cancelQueuedExpenseCreate(commands: MutationCommand[], commandId
       case "deleteExpense":
       case "pickItems":
       case "attachReceipt":
+      case "makeRepeats":
         return mutation.expenseId !== expenseId;
       default:
         return true;
@@ -205,6 +211,7 @@ function createdIds(mutation: FinancialMutation): string[] {
     case "addPerson": return [mutation.person.id];
     case "addGroup": return [mutation.group.id];
     case "addTripItems": return mutation.items.map((item) => item.id);
+    case "addCosts": return [...mutation.expenses, ...mutation.settlements].map((item) => item.id);
     default: return [];
   }
 }
@@ -216,13 +223,17 @@ function usedIds(mutation: FinancialMutation): Array<string | null> {
     case "updateLinkedExpense": return [mutation.expense.id, mutation.expense.groupId, ...mutation.expense.splits.map((split) => split.personId)];
     case "deleteExpense":
     case "pickItems":
+    case "makeRepeats":
     case "attachReceipt": return [mutation.expenseId];
+    case "restoreRemoved": return [mutation.id];
+    case "addCosts": return [mutation.groupId, ...mutation.expenses.flatMap((item) => item.splits.map((split) => split.personId)), ...mutation.settlements.flatMap((item) => [item.fromId, item.toId])];
     case "addSettlement": return [mutation.settlement.groupId, mutation.settlement.fromId, mutation.settlement.toId];
     case "deleteSettlement":
     case "confirmSettlement": return [mutation.settlementId];
     case "addGroup":
     case "updateGroup": return [mutation.group.id, ...mutation.group.memberIds];
     case "deleteGroup":
+    case "setUsualSplit":
     case "setTripStatus":
     // Not the marked items: the server skips a mark whose item never arrived.
     case "setTripMarks": return [mutation.groupId];

@@ -8,7 +8,7 @@ import type {
   SessionProfile,
   WorkspaceEnvelopeV3,
 } from "../../src/types.js";
-import { mayManageGroup } from "../../src/domain.js";
+import { mayManageGroup, REMOVED_FOR_DAYS, removedId } from "../../src/domain.js";
 import { FIRST_SPACE } from "../../src/space.js";
 import { pushKeys } from "./pushKeys.js";
 import { assistKey } from "./gemini.js";
@@ -107,6 +107,12 @@ export function authorizedSnapshot(
     expenses: envelope.state.expenses.filter((expense) =>
       expense.groupId ? groupIds.has(expense.groupId) : expense.splits.some((split) => split.personId === session.personId),
     ),
+    ...(envelope.state.removed && { removed: envelope.state.removed.filter(({ expense, settlement, at }) => {
+      if (Date.now() - at > REMOVED_FOR_DAYS * 24 * 60 * 60 * 1000) return false;
+      const groupId = (expense ?? settlement)!.groupId;
+      if (groupId) return groupIds.has(groupId);
+      return expense ? expense.splits.some((split) => split.personId === session.personId) : settlement!.fromId === session.personId || settlement!.toId === session.personId;
+    }) }),
     settlements: envelope.state.settlements.filter((settlement) =>
       settlement.groupId ? groupIds.has(settlement.groupId) : settlement.fromId === session.personId || settlement.toId === session.personId,
     ),
@@ -131,6 +137,18 @@ function financialGroupIdsForMutation(state: AppState, mutation: FinancialMutati
     case "pickItems":
     case "attachReceipt":
       return [state.expenses.find((expense) => expense.id === mutation.expenseId)?.groupId];
+    case "restoreRemoved": {
+      const kept = state.removed?.find((item) => removedId(item) === mutation.id);
+      return [(kept?.expense ?? kept?.settlement)?.groupId];
+    }
+    case "makeRepeats": {
+      // Asked for by the app itself. One deleted meanwhile has nothing to add, which is no reason to bother anyone.
+      const source = state.expenses.find((expense) => expense.id === mutation.expenseId);
+      return source ? [source.groupId] : [];
+    }
+    case "addCosts":
+    case "setUsualSplit":
+      return [mutation.groupId];
     case "addSettlement":
       return [mutation.settlement.groupId];
     case "deleteSettlement":
@@ -153,6 +171,10 @@ const WHO_MAY: Record<FinancialMutation["type"], "owner" | "member"> = {
   addExpense: "member",
   updateExpense: "member",
   deleteExpense: "member",
+  restoreRemoved: "member",
+  makeRepeats: "member",
+  addCosts: "member",
+  setUsualSplit: "member",
   attachReceipt: "member",
   pickItems: "member",
   addSettlement: "member",
@@ -210,6 +232,8 @@ export function authorizeMutation(
     const group = envelope.state.groups.find((item) => item.id === groupId);
     if (!group || !group.memberIds.includes(session.personId)) throw new HttpError(403, "You are not a member of this group.", "forbidden");
     if (group.status === "closed") throw new HttpError(409, "This group is closed and read-only.", "closed");
+    // It can hold payments between other people, taken as received.
+    if (mutation.type === "addCosts" && !mayManageGroup(session, group)) throw new HttpError(403, "Only the owner or whoever made this group can bring costs into it.", "forbidden");
   }
   if (financialGroupIds.includes(null)) {
     // Outside a group, a member may only involve people they can already see.
@@ -225,7 +249,9 @@ export function authorizeMutation(
         throw new HttpError(403, "You cannot change this settlement.", "forbidden");
       }
     }
-    const existingExpense = mutation.type === "deleteExpense" || mutation.type === "attachReceipt" || mutation.type === "pickItems"
+    const kept = mutation.type === "restoreRemoved" ? envelope.state.removed?.find((item) => removedId(item) === mutation.id) : undefined;
+    if (kept?.settlement && kept.settlement.fromId !== session.personId && kept.settlement.toId !== session.personId) throw new HttpError(403, "You cannot change this settlement.", "forbidden");
+    const existingExpense = kept ? kept.expense : mutation.type === "makeRepeats" || mutation.type === "deleteExpense" || mutation.type === "attachReceipt" || mutation.type === "pickItems"
       ? envelope.state.expenses.find((item) => item.id === mutation.expenseId)
       : mutation.type === "updateExpense"
         ? envelope.state.expenses.find((item) => item.id === mutation.expense.id)

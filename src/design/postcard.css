@@ -2180,3 +2180,11 @@
 .day-budget-sum {
   font-weight: 700;
 }
+
+/* ---- Columns of costs use the whole page ---- */
+
+@media (min-width: 1121px) {
+  .trip-page:has(.costs-desk) {
+    max-width: 1180px;
+  }
+}

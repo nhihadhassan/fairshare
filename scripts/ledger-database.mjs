@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
+import { gunzipSync, gzipSync } from "node:zlib";
 import * as blob from "@vercel/blob";
 import { preservationManifest, validateState } from "./migrate-workspace-v3.mjs";
 
@@ -24,10 +25,11 @@ async function readFileLedger(store, token) {
 }
 
 async function readDatabaseLedger(query) {
-  const { rows } = await query("select envelope from fairshare.spaces where id = 'first'");
+  const { rows } = await query("select packed from fairshare.spaces where id = 'first'");
   if (!rows.length) return null;
-  validateState(rows[0].envelope.state);
-  return rows[0].envelope;
+  const envelope = JSON.parse(gunzipSync(Buffer.from(rows[0].packed, "base64")).toString("utf8"));
+  validateState(envelope.state);
+  return envelope;
 }
 
 const summary = (envelope) => envelope && { revision: envelope.revision, ...preservationManifest(envelope.state).counts };
@@ -50,8 +52,8 @@ export async function run(command, { query, store = blob, token, write = false, 
     if (!write) return { ...report, done: false };
     const { envelope } = file;
     const whole = JSON.stringify(envelope);
-    const { rows } = await query("select fairshare.save('first', $1, $2, $3, $4, $5, null, 'start', null, $6, $3, 'FairShare') as saved", [
-      database?.revision ?? null, envelope.revision, whole, JSON.stringify(envelope.accountLinks), envelope.receiptUsageBytes, Date.now(),
+    const { rows } = await query("select fairshare.save('first', $1, $2, $3, $4, $5, $6, null, 'start', null, $7, $8, 'FairShare') as saved", [
+      database?.revision ?? null, envelope.revision, gzipSync(whole).toString("base64"), Buffer.byteLength(whole), JSON.stringify(envelope.accountLinks), envelope.receiptUsageBytes, Date.now(), whole,
     ]);
     if (rows[0]?.saved !== true) throw new Error("The database changed while copying. Nothing was copied.");
   } else if (command === "back") {
