@@ -241,6 +241,8 @@ export function DatePicker({
         className="date-picker-trigger"
         aria-haspopup="dialog"
         aria-expanded={open}
+        // The field's label names this button, so the chosen day is read as its description.
+        aria-describedby={id ? `${id}-value` : undefined}
         onClick={() => {
           if (open) {
             closePicker();
@@ -252,7 +254,7 @@ export function DatePicker({
         }}
       >
         <CalendarGlyph />
-        <span className={selected ? undefined : "date-picker-placeholder"}>{displayDate}</span>
+        <span id={id ? `${id}-value` : undefined} className={selected ? undefined : "date-picker-placeholder"}>{displayDate}</span>
         <span className={`date-picker-chevron ${open ? "open" : ""}`}><Chevron direction="down" /></span>
       </button>
       {open && (

@@ -1194,6 +1194,15 @@ a {
   border-bottom: 0;
 }
 
+a.activity-row {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.activity-row:hover {
+  background: var(--color-bg-row-hover, var(--color-bg-raised));
+}
+
 .activity-row .text {
   min-width: 0;
 }

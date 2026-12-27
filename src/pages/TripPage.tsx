@@ -330,6 +330,7 @@ function Balances({ group, expenses }: { group: Group; expenses: Expense[] }) {
       </ul>
 
       <div className="trip-heading"><h2>{group.simplifyDebts ? "Fewest payments" : "Payments to make"}</h2></div>
+      {closed && debts.length > 0 && <p className="quick-hint">These are still owed. To record them, reopen it from settings first.</p>}
       {debts.length === 0 && (
         <div className="trip-square" role="status">
           {celebrate && <Confetti onDone={celebrated} />}
@@ -345,7 +346,7 @@ function Balances({ group, expenses }: { group: Group; expenses: Expense[] }) {
             <li key={`${debt.fromId}-${debt.toId}`}>
               <Avatar person={peopleById.get(debt.fromId)} size={40} />
               <span className="trip-what"><strong>{from} {from === "You" ? "pay" : "pays"} {to}</strong><small>{formatMoney(debt.amount, currency)}</small></span>
-              {!closed && <button type="button" className="btn btn-secondary" aria-label={`Record payment from ${from === "You" ? "you" : from} to ${to}`} onClick={() => (debt.fromId === currentPersonId ? setPaying(debt) : setSettling(debt))}>{debt.fromId === currentPersonId ? "Pay" : "Mark paid"}</button>}
+              {!closed && <button type="button" className="btn btn-secondary" aria-label={debt.fromId === currentPersonId ? `Pay ${to}` : `Mark paid: ${from} to ${to}`} onClick={() => (debt.fromId === currentPersonId ? setPaying(debt) : setSettling(debt))}>{debt.fromId === currentPersonId ? "Pay" : "Mark paid"}</button>}
             </li>
           );
         })}

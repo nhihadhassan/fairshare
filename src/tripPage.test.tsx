@@ -121,7 +121,7 @@ describe("a trip page", () => {
   it("lists who owes whom and how to pay it off", () => {
     const html = page("/groups/group-coast?view=balances");
     expect(words(html)).toContain("Jules pays you $243.33");
-    expect(html).toContain('aria-label="Record payment from Jules to you"');
+    expect(html).toContain('aria-label="Mark paid: Jules to you"');
   });
 
   it("offers nothing that changes a closed trip", () => {

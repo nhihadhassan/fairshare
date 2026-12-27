@@ -137,6 +137,8 @@ function SignedOutRoutes() {
 
 /** How long to wait for sign-in before opening what is saved on the device. */
 const SIGN_IN_WAIT_MS = 3_000;
+/** With nothing saved there is nothing else to show, so a slow first visit gets longer. */
+const FIRST_SIGN_IN_WAIT_MS = 20_000;
 const SIGN_IN_RETRY_MS = 5_000;
 
 /** The sign-in library gives up after one failed start. Start it again once there is internet. */
@@ -187,7 +189,7 @@ export function AuthenticatedProduct() {
     if (!unsure || gaveUp) return;
     if (status === "error" || status === "degraded") { setGaveUp(true); return; }
     const giveUp = () => setGaveUp(true);
-    const timer = window.setTimeout(giveUp, SIGN_IN_WAIT_MS);
+    const timer = window.setTimeout(giveUp, lastAccount() ? SIGN_IN_WAIT_MS : FIRST_SIGN_IN_WAIT_MS);
     window.addEventListener("offline", giveUp);
     return () => { window.clearTimeout(timer); window.removeEventListener("offline", giveUp); };
   }, [gaveUp, status, unsure]);

@@ -28,8 +28,8 @@ export function createRedisFake() {
   class Redis {
     get(key: string) { return run("get", () => read(key)); }
     mget(...keys: string[]) { return run("mget", () => keys.map((key) => read(key))); }
-    set(key: string, value: unknown, options?: { ex?: number }) {
-      return run("set", () => { write(key, value, options?.ex ? Date.now() + options.ex * 1_000 : Infinity); return "OK"; });
+    set(key: string, value: unknown, options?: { ex?: number; nx?: boolean }) {
+      return run("set", () => { if (options?.nx && read(key) !== null) return null; write(key, value, options?.ex ? Date.now() + options.ex * 1_000 : Infinity); return "OK"; });
     }
     expire(key: string, seconds: number) {
       return run("expire", () => { const value = read(key); if (value === null) return 0; write(key, value, Date.now() + seconds * 1_000); return 1; });

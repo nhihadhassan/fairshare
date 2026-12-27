@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState } from "react";
 import { uid, useStore } from "../store";
-import { buildLedger, rawDebts, simplifyDebts } from "../utils/balances";
+import { buildLedger, closedBetween, paymentParts, rawDebts, simplifyDebts } from "../utils/balances";
 import { groupCurrency } from "../utils/currency";
 import { centsToInput, exactMoney as formatMoney, parseMoney } from "../utils/money";
 import { isValidCalendarDate, today } from "../utils/dates";
@@ -22,7 +22,7 @@ interface Props {
 }
 
 export function SettleUpModal({ onClose, groupId, prefill }: Props) {
-  const { state, dispatch, currentPersonId } = useStore();
+  const { state, dispatch, currentPersonId, offerUndo } = useStore();
   const fieldId = useId();
   const dateInput = useRef<HTMLInputElement>(null);
   const group = state.groups.find((g) => g.id === groupId) ?? null;
@@ -44,12 +44,27 @@ export function SettleUpModal({ onClose, groupId, prefill }: Props) {
       people.find((p) => p.id !== (defaultPayment?.fromId ?? currentPersonId))?.id ??
       "",
   );
-  const [amountText, setAmountText] = useState(
-    defaultPayment?.amount ? centsToInput(defaultPayment.amount) : "",
-  );
+  const [amountText, setAmountText] = useState(() => {
+    if (!defaultPayment?.amount) return "";
+    // Offer only what can be recorded now: money owed in a closed group waits for it to reopen.
+    const held = group ? 0 : Math.max(0, closedBetween(state, { ...defaultPayment, currency }).amount);
+    return defaultPayment.amount > held ? centsToInput(defaultPayment.amount - held) : "";
+  });
   const [date, setDate] = useState(today());
   const [error, setError] = useState("");
   const [dateInvalid, setDateInvalid] = useState(false);
+
+  // Away from a group's page, the payment is recorded in the groups where it is owed.
+  const typed = parseMoney(amountText);
+  const parts = useMemo(
+    () => group ? [] : paymentParts(state, { fromId, toId, amount: Number.isNaN(typed) || typed <= 0 ? 0 : typed, currency }),
+    [group, state, fromId, toId, typed, currency],
+  );
+  const closed = group ? { amount: 0, groupIds: [] as string[] } : closedBetween(state, { fromId, toId, currency });
+  const groupName = (id: string | null) => state.groups.find((g) => g.id === id)?.name ?? "Outside any group";
+  const personName = (id: string) => id === currentPersonId ? "you" : state.people.find((p) => p.id === id)?.name ?? "them";
+
+  const closedNames = closed.groupIds.map((id) => `“${groupName(id)}”`).join(" and ");
 
   function useRemainingBalance(debt: (typeof remainingDebts)[number]) {
     setFromId(debt.fromId);
@@ -67,25 +82,24 @@ export function SettleUpModal({ onClose, groupId, prefill }: Props) {
       dateInput.current?.focus();
       return;
     }
+    const payments = group ? [{ groupId: group.id, fromId, toId, amount }] : parts;
+    // Anything past the open debts would cancel a closed group's debt from outside it.
+    if (closed.amount > 0 && payments.some((part) => !part.groupId)) return setError(`Reopen ${closedNames} to record more than what is owed elsewhere.`);
+    const recorded: string[] = [];
     try {
-      dispatch({
-        type: "addSettlement",
-        settlement: {
-          id: uid(),
-          fromId,
-          toId,
-          amount,
-          currency,
-          date,
-          groupId: groupId ?? null,
-          createdAt: Date.now(),
-          createdBy: currentPersonId,
-        },
-      });
+      for (const part of payments) {
+        const id = uid();
+        dispatch({
+          type: "addSettlement",
+          settlement: { id, ...part, currency, date, createdAt: Date.now(), createdBy: currentPersonId },
+        });
+        recorded.push(id);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "This payment could not be recorded.");
       return;
     }
+    offerUndo(`Recorded a payment of ${formatMoney(amount, currency)}`, () => recorded.forEach((settlementId) => dispatch({ type: "deleteSettlement", settlementId })));
     onClose();
   }
 
@@ -177,6 +191,21 @@ export function SettleUpModal({ onClose, groupId, prefill }: Props) {
           />
         </div>
       </div>
+      {parts.some((part) => part.groupId) && (
+        <div className="field">
+          <p className="quick-hint">This records:</p>
+          <ul className="quick-hint">
+            {parts.map((part) => (
+              <li key={`${part.groupId}-${part.fromId}-${part.toId}`}>
+                {groupName(part.groupId)}: {personName(part.fromId)} → {personName(part.toId)}, {formatMoney(part.amount, currency)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {closed.amount > 0 && (
+        <p className="quick-hint">{formatMoney(closed.amount, currency)} is owed in {closedNames}, which is closed. It stays owed until that is reopened.</p>
+      )}
       <div className="field">
         <label htmlFor={`${fieldId}-date`}>Date</label>
         <input

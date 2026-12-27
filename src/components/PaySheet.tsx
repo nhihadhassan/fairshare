@@ -37,21 +37,23 @@ function CopyRow({ label, value, copies = value }: { label: string; value: strin
  * copying a detail records nothing: only the button at the bottom does.
  */
 export function PaySheet({ group, debt, currency, onOther, onClose }: { group: Group; debt: SettlementPrefill; currency: string; onOther: () => void; onClose: () => void }) {
-  const { dispatch, currentPersonId, peopleById } = useStore();
+  const { dispatch, currentPersonId, peopleById, offerUndo } = useStore();
   const [error, setError] = useState("");
   const to = peopleById.get(debt.toId);
   const name = to?.name ?? "them";
   const payPal = payPalLink(to?.payPal, debt.amount, currency);
 
   function record() {
+    const id = uid();
     try {
       dispatch({
         type: "addSettlement",
-        settlement: { id: uid(), fromId: debt.fromId, toId: debt.toId, amount: debt.amount, currency, date: today(), groupId: group.id, createdAt: Date.now(), createdBy: currentPersonId },
+        settlement: { id, fromId: debt.fromId, toId: debt.toId, amount: debt.amount, currency, date: today(), groupId: group.id, createdAt: Date.now(), createdBy: currentPersonId },
       });
     } catch (reason) {
       return setError(reason instanceof Error ? reason.message : "This payment could not be recorded.");
     }
+    offerUndo(`Recorded a payment of ${formatMoney(debt.amount, currency)}`, () => dispatch({ type: "deleteSettlement", settlementId: id }));
     onClose();
   }
 

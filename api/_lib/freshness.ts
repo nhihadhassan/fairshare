@@ -87,6 +87,25 @@ export async function announceRevision(revision: number): Promise<void> {
  */
 const WRITE_LIMITS = { backup: 1_400, photo: 1_700, ledger: 1_900 };
 
+/** One member can use a part of the allowance, never enough to pause saving for everyone. */
+const MEMBER_WRITES_A_DAY = 150;
+const MEMBER_WRITES_A_MONTH = 600;
+
+/** Counts a member's own storage writes. False when they have to wait. */
+export async function spendMemberWrites(accountId: string, count = 1, now = Date.now()): Promise<boolean> {
+  const allowed = await ask(async (redis) => {
+    const name = key(`writes:${accountId}`);
+    const [day, month] = await Promise.all([redis.zcount(name, now - DAY_MS, "+inf"), redis.zcount(name, now - 30 * DAY_MS, "+inf")]);
+    if (day + count > MEMBER_WRITES_A_DAY || month + count > MEMBER_WRITES_A_MONTH) return false;
+    await Promise.all([
+      redis.zremrangebyscore(name, 0, now - 30 * DAY_MS),
+      ...Array.from({ length: count }, () => redis.zadd(name, { score: now, member: crypto.randomUUID() })),
+    ]);
+    return true;
+  });
+  return allowed ?? true;
+}
+
 /** Counts storage writes over the last 30 days. False when this kind has to wait. */
 export async function spendWrites(kind: keyof typeof WRITE_LIMITS, count = 1, now = Date.now()): Promise<boolean> {
   const allowed = await ask(async (redis) => {

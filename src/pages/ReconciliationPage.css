@@ -2229,3 +2229,27 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* On a phone the date gets its own row, so it is never cut off, and the search
+   bar scrolls away instead of covering the lines. */
+@media (max-width: 560px) {
+  .recon-commandbar {
+    position: static;
+  }
+
+  .recon-line {
+    grid-template-columns: 18px minmax(0, 1fr) 92px;
+  }
+
+  .recon-line .recon-date-input {
+    grid-column: 2 / -1;
+  }
+
+  .recon-line .recon-description {
+    grid-column: 2;
+  }
+
+  .recon-ledger-labels {
+    display: none;
+  }
+}

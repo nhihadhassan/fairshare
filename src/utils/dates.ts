@@ -12,7 +12,8 @@ export function yesterday(): string {
   return calendarDate(date);
 }
 
-function calendarDate(date: Date): string {
+/** The person's own calendar day, not the one in UTC. */
+export function calendarDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${date.getFullYear()}-${month}-${day}`;

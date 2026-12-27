@@ -2,6 +2,7 @@ import type { AppState, AuthorizedSnapshot, FinancialMutation, MutationCommand, 
 import { applyFinancialMutation, changeIdOf, itemFor, kindOf, MUTATION_KINDS, NO_CHANGE_ID } from "./domain";
 import { CloudSyncError, isRefusal } from "./cloud";
 import { clearPhotos, countPhotos } from "./photos";
+import { removeAllAreas } from "./mapArea";
 import { forgetUnfinishedLines } from "./quickAdd";
 import { exactMoney as formatMoney } from "./utils/money";
 
@@ -495,6 +496,8 @@ export async function saveOfflineAccount(snapshot: Omit<OfflineAccountRecord, "o
 
 /** Removes the cached ledger after access is rejected, keeping only unsent changes. */
 export async function lockOfflineAccount(accountId: string): Promise<void> {
+  // Saved maps show where the trips go, so they leave with the ledger.
+  await removeAllAreas().catch(() => undefined);
   await writeAccount(accountId, (store) => {
     const read = store.get(accountId) as IDBRequest<OfflineAccountRecord | undefined>;
     // Read and write in one transaction so another tab cannot save in between.

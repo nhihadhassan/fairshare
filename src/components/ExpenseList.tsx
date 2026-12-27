@@ -40,7 +40,7 @@ export function ExpenseList({
   /** Id of the cost to show opened. */
   openFirst?: string | null;
 }) {
-  const { state, dispatch, peopleById, currentPersonId, getToken, photos } = useStore();
+  const { state, dispatch, peopleById, currentPersonId, getToken, photos, offerUndo, currentState } = useStore();
   const [openId, setOpenId] = useState<string | null>(openFirst);
   const [editing, setEditing] = useState<Expense | null>(null);
   const [deleting, setDeleting] = useState<Expense | null>(null);
@@ -88,6 +88,9 @@ export function ExpenseList({
           : expense.splits.map((split, index) => ({ ...split, owes: owes[index] })),
       },
     });
+    // Built on this change only: if someone edits it meanwhile, undoing asks first.
+    const lastChangeId = currentState().expenses.find((item) => item.id === expense.id)?.lastChangeId;
+    offerUndo(`Changed the split of ${expense.description}`, () => dispatch({ type: "updateExpense", expense: { ...expense, lastChangeId } }));
   }
 
   const items = useMemo(() => {

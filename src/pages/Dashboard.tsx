@@ -105,6 +105,42 @@ export function Dashboard() {
       <div className="overview-columns">
         <section
           className="overview-section"
+          aria-labelledby="open-balances-title"
+        >
+          <div className="overview-section-heading">
+            <h2 id="open-balances-title">Open balances</h2>
+          </div>
+          <div className="overview-list">
+            {openBalances.length === 0 && (
+              <div className="empty-inline">Everyone is settled.</div>
+            )}
+            {openBalances.map(({ id, value, currency }) => {
+              const person = peopleById.get(id);
+              const owedToMe = value > 0;
+              return (
+                <div key={`${id}-${currency}`} className="person-row">
+                  <Avatar person={person} size={32} />
+                  <Link to={`/friends/${id}`} className="name">
+                    {person?.name}
+                    <small>{owedToMe ? "Owes you" : "You owe"}</small>
+                  </Link>
+                  <span className={`detail ${owedToMe ? "pos" : "neg"}`}>
+                    {formatMoney(Math.abs(value), currency)}
+                  </span>
+                  <button className="btn btn-secondary settle-inline" type="button" onClick={() => setSettling({
+                    fromId: owedToMe ? id : currentPersonId,
+                    toId: owedToMe ? currentPersonId : id,
+                    amount: Math.abs(value),
+                    currency,
+                  })}>Settle</button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section
+          className="overview-section"
           aria-labelledby="recent-expenses-title"
         >
           <div className="overview-section-heading">
@@ -138,42 +174,6 @@ export function Dashboard() {
             {recentExpenses.length === 0 && (
               <div className="empty-inline">No expenses yet.</div>
             )}
-          </div>
-        </section>
-
-        <section
-          className="overview-section"
-          aria-labelledby="open-balances-title"
-        >
-          <div className="overview-section-heading">
-            <h2 id="open-balances-title">Open balances</h2>
-          </div>
-          <div className="overview-list">
-            {openBalances.length === 0 && (
-              <div className="empty-inline">Everyone is settled.</div>
-            )}
-            {openBalances.map(({ id, value, currency }) => {
-              const person = peopleById.get(id);
-              const owedToMe = value > 0;
-              return (
-                <div key={`${id}-${currency}`} className="person-row">
-                  <Avatar person={person} size={32} />
-                  <Link to={`/friends/${id}`} className="name">
-                    {person?.name}
-                    <small>{owedToMe ? "Owes you" : "You owe"}</small>
-                  </Link>
-                  <span className={`detail ${owedToMe ? "pos" : "neg"}`}>
-                    {formatMoney(Math.abs(value), currency)}
-                  </span>
-                  <button className="btn btn-secondary settle-inline" type="button" onClick={() => setSettling({
-                    fromId: owedToMe ? id : currentPersonId,
-                    toId: owedToMe ? currentPersonId : id,
-                    amount: Math.abs(value),
-                    currency,
-                  })}>Settle</button>
-                </div>
-              );
-            })}
           </div>
         </section>
       </div>

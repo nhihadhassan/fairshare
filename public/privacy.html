@@ -8,10 +8,13 @@
   <link rel="icon" href="/favicon.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <style>
-    :root{color-scheme:dark}
-    body{max-width:40rem;margin:0 auto;padding:2rem 1.25rem 4rem;background:#191b1d;color:#bbb7ae;font:16px/1.65 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
-    h1,h2,strong{color:#f5f1e8}h1{line-height:1.15}h2{margin-top:2rem;font-size:1.15rem}li{margin:.4rem 0}
-    a{color:#e7bf67}a:focus-visible{outline:3px solid #e7bf67;outline-offset:3px}.back{display:inline-block;padding:.6rem 0}
+    @font-face{font-family:Onest;font-weight:100 900;font-display:swap;src:url(/fonts/onest.woff2) format("woff2")}
+    @font-face{font-family:Unbounded;font-weight:200 900;font-display:swap;src:url(/fonts/unbounded.woff2) format("woff2")}
+    :root{color-scheme:light;--paper:#ffffff;--card:#f3f2ee;--ink:#14131a;--soft:#3f3d48;--link:#1f3bff}
+    @media (prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#14131a;--card:#211f2b;--ink:#f6f4ee;--soft:#d6d3dd;--link:#9aa8ff}}
+    body{max-width:40rem;margin:0 auto;padding:2rem 1.25rem 4rem;background:var(--paper);color:var(--soft);font:16px/1.65 Onest,system-ui,-apple-system,"Segoe UI",sans-serif}
+    h1,h2,strong{color:var(--ink)}h1,h2{font-family:Unbounded,Onest,system-ui,sans-serif;line-height:1.2;text-wrap:balance}h1{font-size:clamp(1.75rem,7vw,2.5rem)}h2{margin-top:2.5rem;font-size:1.15rem}li{margin:.4rem 0}
+    a{color:var(--link)}a:focus-visible{outline:3px solid var(--link);outline-offset:3px}.back{display:inline-block;padding:.6rem 0;font-weight:600}
   </style>
 </head>
 <body>

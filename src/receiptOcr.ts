@@ -1,4 +1,5 @@
 import { isReaderSaved, loadReader, type ReaderLanguage } from "./receiptReader";
+import { isValidCalendarDate } from "./utils/dates";
 import { parseMoney } from "./utils/money";
 
 export interface ParsedReceipt {
@@ -50,8 +51,10 @@ const ITEM_CODE = /^(?:\d{3,}\s+)+(?=\S*[A-Za-zÀ-ÿ])/;
 const nameOf = (line: string) => line.replace(MONEY, " ").replace(QUANTITY, " ").replace(/\s+/g, " ").trim().replace(ITEM_CODE, "");
 const hasName = (text: string) => /[A-Za-zÀ-ÿ]{2}/.test(text);
 
-function formatDate(year: string, month: string, day: string): string {
-  return `${year.length === 2 ? `20${year}` : year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+/** null for a day the calendar does not have, such as a misread 31/02. */
+function formatDate(year: string, month: string, day: string): string | null {
+  const date = `${year.length === 2 ? `20${year}` : year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+  return isValidCalendarDate(date) ? date : null;
 }
 
 function parseDate(text: string, dayFirst: boolean): string | null {

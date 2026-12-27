@@ -1,3 +1,5 @@
+import { isValidCalendarDate } from "./utils/dates.js";
+import { parseMoney } from "./utils/money.js";
 import type {
   Expense,
   Group,
@@ -765,18 +767,28 @@ export function reconciliationTotals(workspace: ReconciliationWorkspace, tripId:
   };
 }
 
-function parseDate(value: string): string | null {
+function parseDate(value: string, dayFirst: boolean): string | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
+  const numbers = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(trimmed);
+  if (numbers) {
+    const [first, second, year] = [Number(numbers[1]), Number(numbers[2]), numbers[3]];
+    const [day, month] = dayFirst || first > 12 ? [first, second] : [second, first];
+    const date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    return isValidCalendarDate(date) ? date : null;
+  }
   const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) return null;
   return parsed.toISOString().slice(0, 10);
 }
 
+/** Signed cents, so a refund is not read as a charge. */
 function parseAmount(value: string): number | null {
-  const normalized = value.replace(/[,$£€CA\s]/gi, "").replace(/^\((.*)\)$/, "-$1");
-  const amount = Number(normalized);
-  return Number.isFinite(amount) ? Math.round(Math.abs(amount) * 100) : null;
+  let text = value.replace(/R\$|CA\$|C\$|CAD|BRL|USD|[$£€\s]/gi, "");
+  const credit = /^\(.*\)$|^[-−]|[-−]$|CR$/i.test(text);
+  text = text.replace(/^\((.*)\)$/, "$1").replace(/^[-−+]|[-−]$|(CR|DR)$/gi, "");
+  const cents = parseMoney(text);
+  return Number.isNaN(cents) ? null : credit ? -cents : cents;
 }
 
 function splitDelimitedLine(line: string, delimiter: string): string[] {
@@ -821,7 +833,8 @@ export function previewDelimitedImport(
 ): ImportPreviewRow[] {
   const lines = text.trim().split(/\r?\n/).filter(Boolean);
   if (lines.length < 2) return [];
-  const delimiter = lines[0].includes("\t") ? "\t" : ",";
+  // Where a comma is the decimal mark, files are split by semicolons and dates put the day first.
+  const delimiter = lines[0].includes("\t") ? "\t" : lines[0].split(";").length > lines[0].split(",").length ? ";" : ",";
   const headers = splitDelimitedLine(lines[0], delimiter).map(normalizeSearch);
   const column = (names: string[]) => headers.findIndex((header) => names.some((name) => header.includes(name)));
   const dateIndex = column(["date"]);
@@ -829,13 +842,18 @@ export function previewDelimitedImport(
   const amountIndex = column(["amount", "debit", "charge"]);
   const referenceIndex = column(["reference", "confirmation", "ref"]);
   const fingerprints = new Set(existing.map((item) => item.duplicateFingerprint));
-  return lines.slice(1).map((line, index) => {
-    const values = splitDelimitedLine(line, delimiter);
-    const date = dateIndex >= 0 ? parseDate(values[dateIndex] ?? "") : null;
+  const rows = lines.slice(1).map((line) => splitDelimitedLine(line, delimiter));
+  const amounts = rows.map((values) => amountIndex >= 0 ? parseAmount(values[amountIndex] ?? "") : null);
+  // Banks differ on which sign a charge carries: whichever most rows have.
+  const charges = amounts.filter((cents) => cents !== null && cents < 0).length > amounts.filter((cents) => cents !== null && cents > 0).length ? -1 : 1;
+  return rows.map((values, index) => {
+    const date = dateIndex >= 0 ? parseDate(values[dateIndex] ?? "", delimiter === ";") : null;
     const description = descriptionIndex >= 0 ? values[descriptionIndex]?.trim() : "";
-    const amountCents = amountIndex >= 0 ? parseAmount(values[amountIndex] ?? "") : null;
+    const signed = amounts[index];
+    const credit = signed !== null && signed * charges < 0;
+    const amountCents = signed === null ? null : Math.abs(signed);
     const reference = referenceIndex >= 0 ? values[referenceIndex]?.trim() ?? "" : "";
-    const valid = Boolean(date && description && amountCents !== null);
+    const valid = Boolean(date && description && amountCents !== null && !credit);
     const duplicateFingerprint = valid
       ? fingerprint([sourceId, canonicalDate(date!), amountCents!, reference, description])
       : "";
@@ -847,7 +865,7 @@ export function previewDelimitedImport(
       reference,
       valid,
       duplicate: valid && fingerprints.has(duplicateFingerprint),
-      error: valid ? undefined : "Date, description, or amount could not be parsed",
+      error: valid ? undefined : credit ? "A refund or payment, so it is left out" : "Date, description, or amount could not be parsed",
     };
   });
 }

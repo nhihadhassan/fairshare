@@ -8,7 +8,7 @@ import { POSTCARD } from "../design/look";
 import { askGoogle, mayAskGoogle } from "../assist";
 import { saveReader } from "../receiptReader";
 import { uid, useStore, type NewPhoto } from "../store";
-import { centsToInput, exactMoney as formatMoney, parseMoney, percentageInputsFromAmounts, splitByWeights, splitEqually } from "../utils/money";
+import { centsToInput, exactMoney as formatMoney, parseMoney, percentageInputsFromAmounts, shareInputsFromAmounts, splitByWeights, splitEqually } from "../utils/money";
 import { CATEGORIES, CATEGORY_META, guessCategory, normalizeExpenseCategory, type SelectableExpenseCategory } from "../utils/categories";
 import {
   cardRate, convertMinor, currencyLabel, currencyPrefix, ENTRY_CURRENCIES, expenseCurrency, formatRate, groupCurrency,
@@ -255,10 +255,11 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
       const percentageInputs = forMethod === "percentage"
         ? percentageInputsFromAmounts(amounts, abroad ? splitTemplate.originalAmountMinor! : splitTemplate.amount)
         : [];
+      const shareInputs = forMethod === "shares" ? shareInputsFromAmounts(amounts) : [];
       for (const [index, s] of splitTemplate.splits.entries()) {
         if (forMethod === "exact") result[s.personId] = centsToInput(amounts[index]);
         else if (forMethod === "percentage") result[s.personId] = percentageInputs[index] ?? "0";
-        else result[s.personId] = String(amounts[index]);
+        else result[s.personId] = shareInputs[index];
       }
     }
     return result;
@@ -363,7 +364,8 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
       if (method === "exact") {
         let sum = 0;
         for (const id of activeIds) {
-          const cents = parseMoney(exact[id] ?? "");
+          // An empty box is nothing, as the running total already says.
+          const cents = exact[id]?.trim() ? parseMoney(exact[id]) : 0;
           if (Number.isNaN(cents)) return null;
           map.set(id, cents);
           sum += cents;

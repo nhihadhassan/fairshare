@@ -101,7 +101,7 @@ export function FriendPage() {
         <div className="rail-card">
           <h2>About</h2>
           <div className="friend-about-copy">
-            {friend.email && <div>✉️ {friend.email}</div>}
+            {friend.email && <div>{friend.email}</div>}
             <div>
               👥 {sharedGroups.length === 0 ? "No shared groups" : "Groups together:"}
             </div>

@@ -1,25 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { hasReachedCloud, useStore } from "../store";
 import { formatMoney } from "../utils/money";
 import { expenseCurrency, settlementCurrency } from "../utils/currency";
-import { dayLabel, monthDay, relativeTime } from "../utils/dates";
+import { calendarDate, dayLabel, monthDay, relativeTime } from "../utils/dates";
 import { Avatar } from "../components/Avatar";
 import { CategoryIcon } from "../components/Icons";
 import { loadAllSocial } from "../social";
+import { tripLink } from "../tripViews";
 import type { SocialItem } from "../types";
 
 interface ActivityItem {
   key: string;
   actorId: string;
   text: JSX.Element;
+  /** Where tapping the row goes, when what it names is still there. */
+  to?: string;
   createdAt: number;
   /** ISO date (YYYY-MM-DD) the row is sectioned and charted by. */
   date: string;
-}
-
-function isoDate(timestamp: number): string {
-  return new Date(timestamp).toISOString().slice(0, 10);
 }
 
 export function ActivityPage() {
@@ -70,6 +69,11 @@ export function ActivityPage() {
 
   const items = useMemo<ActivityItem[]>(() => {
     const list: ActivityItem[] = [];
+    /** A cost outside any group is found on the other person's page. */
+    const friendLink = (personIds: string[]) => {
+      const other = personIds.includes(currentPersonId) ? personIds.find((id) => id !== currentPersonId) : undefined;
+      return other ? `/friends/${other}` : undefined;
+    };
     for (const e of state.expenses) {
       if (kindFilter !== "all" && kindFilter !== "expenses") continue;
       if (groupFilter !== "all" && (e.groupId ?? "none") !== groupFilter) continue;
@@ -80,6 +84,7 @@ export function ActivityPage() {
       const currency = expenseCurrency(state, e);
       list.push({
         key: `e-${e.id}`,
+        to: e.groupId ? tripLink(e.groupId, "costs", e.id) : friendLink(e.splits.map((split) => split.personId)),
         actorId: e.createdBy,
         createdAt: e.createdAt,
         date: e.date,
@@ -107,6 +112,7 @@ export function ActivityPage() {
       const groupName = s.groupId ? state.groups.find((g) => g.id === s.groupId)?.name : null;
       list.push({
         key: `s-${s.id}`,
+        to: s.groupId ? tripLink(s.groupId, "balances") : friendLink([s.fromId, s.toId]),
         actorId: s.fromId,
         createdAt: s.createdAt,
         date: s.date,
@@ -126,9 +132,10 @@ export function ActivityPage() {
       const actor = peopleById.get(event.actorPersonId);
       list.push({
         key: event.id,
+        to: state.groups.some((group) => group.id === event.groupId) ? tripLink(event.groupId!, state.expenses.some((e) => e.id === event.entityId) ? "costs" : "trip", event.entityId) : undefined,
         actorId: event.actorPersonId,
         createdAt: event.createdAt,
-        date: isoDate(event.createdAt),
+        date: calendarDate(new Date(event.createdAt)),
         text: <><strong>{event.actorPersonId === currentPersonId ? "You" : actor?.name}</strong> {event.summary.toLowerCase()}</>,
       });
     }
@@ -139,17 +146,19 @@ export function ActivityPage() {
         const groupName = state.groups.find((group) => group.id === item.groupId)?.name;
         list.push({
           key: `social-${item.id}`,
+          to: item.scope === "expense" ? tripLink(item.groupId, "costs", item.scopeId) : tripLink(item.groupId, "chat"),
           actorId: item.authorPersonId,
           createdAt: item.updatedAt ?? item.createdAt,
-          date: isoDate(item.updatedAt ?? item.createdAt),
+          date: calendarDate(new Date(item.updatedAt ?? item.createdAt)),
           text: <><strong>{item.authorPersonId === currentPersonId ? "You" : author?.name}</strong> {item.deletedAt ? "deleted a message" : item.scope === "expense" ? "commented on an expense" : "posted in discussion"}{groupName ? <> in <strong>{groupName}</strong></> : null}</>,
         });
         for (const reaction of item.reactions) {
           for (const personId of reaction.personIds) list.push({
             key: `reaction-${item.id}-${reaction.emoji}-${personId}`,
+            to: item.scope === "expense" ? tripLink(item.groupId, "costs", item.scopeId) : tripLink(item.groupId, "chat"),
             actorId: personId,
             createdAt: item.updatedAt ?? item.createdAt,
-            date: isoDate(item.updatedAt ?? item.createdAt),
+            date: calendarDate(new Date(item.updatedAt ?? item.createdAt)),
             text: <><strong>{personId === currentPersonId ? "You" : peopleById.get(personId)?.name}</strong> reacted {reaction.emoji} to a message{groupName ? <> in <strong>{groupName}</strong></> : null}</>,
           });
         }
@@ -203,10 +212,11 @@ export function ActivityPage() {
           {items.map((item, index) => {
             const showDayHeader = index === 0 || items[index - 1].date !== item.date;
             const { month, day } = monthDay(item.date);
+            const Row = item.to ? Link : "div";
             return (
               <div key={item.key}>
                 {showDayHeader && <div className="activity-day-header">{dayLabel(item.date)}</div>}
-                <div className="activity-row">
+                <Row className="activity-row" to={item.to!}>
                   <Avatar person={peopleById.get(item.actorId)} size={38} />
                   <div className="text">
                     <div>{item.text}</div>
@@ -216,7 +226,7 @@ export function ActivityPage() {
                     <span className="month">{month}</span>
                     <span className="day">{day}</span>
                   </div>
-                </div>
+                </Row>
               </div>
             );
           })}

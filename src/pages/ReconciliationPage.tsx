@@ -152,11 +152,27 @@ export function ReconciliationPage() {
     setImportSource(source?.id ?? `statement-${trip}`);
   }, [trip, workspace?.sources]);
 
+  // The one being looked at may have been merged away on another device.
+  useEffect(() => {
+    const periods = workspace?.periods ?? [];
+    if (periods.length && !periods.some((item) => item.tripId === trip)) setTrip(periods[0].tripId);
+  }, [trip, workspace?.periods]);
+
   if (!workspace) {
     return <main className="pane pane-wide reconciliation-page"><p>Preparing reconciliation workspace…</p></main>;
   }
 
-  const period = workspace.periods.find((item) => item.tripId === trip)!;
+  const period = workspace.periods.find((item) => item.tripId === trip) ?? workspace.periods[0];
+  if (!period) {
+    return (
+      <main className="pane pane-wide reconciliation-page">
+        <div className="pane-header"><h1>Reconciliation</h1></div>
+        <p>Nothing to reconcile yet. Start one for a trip.</p>
+        <button type="button" className="btn btn-primary" onClick={() => setShowNewReconciliation(true)}>New reconciliation</button>
+        {showNewReconciliation && <NewReconciliationDialog onClose={() => setShowNewReconciliation(false)} onCreate={createReconciliation} />}
+      </main>
+    );
+  }
   const currentPeriodMeta = periodMeta(period, state.groups, workspace.transactions);
   const currentMeta = {
     name: currentPeriodMeta.name,
@@ -1009,9 +1025,9 @@ export function ReconciliationPage() {
             <span>+</span>
             <Metric label="Additional cash" value={money(cash.withdrawals)} detail="Imported cash activity" />
             <span>−</span>
-            <label><span>Cash left over (optional)</span><div>CA$ <input value={endingCash} onChange={(event) => {
-              setEndingCash(event.target.value);
-              dispatch({ type: "updateReconciliation", reconciliation: { ...state.reconciliation, cashRemaining: event.target.value } });
+            <label><span>Cash left over (optional)</span><div>CA$ <input value={endingCash} onChange={(event) => setEndingCash(event.target.value)} onBlur={(event) => {
+              // Saved when the box is left: every keystroke would be a change of its own.
+              if (event.target.value !== state.reconciliation.cashRemaining) dispatch({ type: "updateReconciliation", reconciliation: { ...state.reconciliation, cashRemaining: event.target.value } });
             }} inputMode="decimal" placeholder="0.00" disabled={isLocked} /></div></label>
             <span>=</span>
             <Metric label="Cash used" value={money(cash.used)} detail="Match this spending to ledger activities" />
@@ -1234,6 +1250,32 @@ function EditableMoneyInput({
   );
 }
 
+/** Saved when the box is left, not on every keystroke: two saves in flight hold each other back. */
+function CommittedInput({ value, onCommit, disabled, label }: {
+  value: string;
+  onCommit: (value: string) => void;
+  disabled: boolean;
+  label: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+
+  return (
+    <input
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={(event) => {
+        const next = event.currentTarget.value;
+        if (next.trim() && next !== value) onCommit(next);
+        else setDraft(value);
+      }}
+      onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+      disabled={disabled}
+      aria-label={label}
+    />
+  );
+}
+
 function EditableDateInput({ value, onCommit, disabled, label }: {
   value: string;
   onCommit: (value: string) => void;
@@ -1347,7 +1389,7 @@ function Ledger({
               disabled={disabled}
             />
             <div className="recon-description">
-              <input value={item.description} onChange={(event) => onEdit(item.id, { description: event.target.value })} disabled={disabled} aria-label="Description" />
+              <CommittedInput value={item.description} onCommit={(description) => onEdit(item.id, { description })} disabled={disabled} label="Description" />
               <small>{item.reference || item.notes || "No reference"}</small>
               {item.accountType === "cash" && <em className="cash-control-note">Cash source · match to cash-paid activities</em>}
               {item.currency !== "CAD" && <em>{item.currency} {(item.originalAmountCents / 100).toFixed(2)} original</em>}
@@ -1558,7 +1600,7 @@ function ImportWorkspace({
             <strong>{money(accepted.reduce((sum, item) => sum + item.amountCents, 0))}</strong>
           </div>
           <div className="recon-import-preview">
-            {preview.slice(0, 12).map((item) => <div key={item.row} className={!item.valid || item.duplicate ? "flagged" : ""}><span>Row {item.row}</span><span>{item.date || "Invalid date"}</span><strong>{item.description || item.error}</strong><b>{money(item.amountCents)}</b><em>{item.duplicate ? "Duplicate" : item.valid ? "Ready" : "Invalid"}</em></div>)}
+            {preview.slice(0, 12).map((item) => <div key={item.row} className={!item.valid || item.duplicate ? "flagged" : ""}><span>Row {item.row}</span><span>{item.date || "Invalid date"}</span><strong>{item.valid ? item.description : item.description ? `${item.description}: ${item.error}` : item.error}</strong><b>{money(item.amountCents)}</b><em>{item.duplicate ? "Duplicate" : item.valid ? "Ready" : "Invalid"}</em></div>)}
           </div>
           <button type="button" className="recon-confirm" onClick={onImport} disabled={accepted.length === 0 || disabled}>Import {accepted.length} valid rows</button>
         </>

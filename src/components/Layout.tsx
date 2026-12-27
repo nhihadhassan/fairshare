@@ -12,6 +12,7 @@ import { CloudStatusBadge } from "./CloudStatusBadge";
 import { GroupModal } from "./GroupModal";
 import { InstallModal, canInstall } from "./InstallModal";
 import { InvitationModal } from "./InvitationModal";
+import { ConfirmDialog } from "./Dialog";
 import { BrandMark, GroupBadge, NavIcon, SignOutIcon } from "./Icons";
 import { loadSocialUnreadSummary } from "../social";
 import { Modal } from "./Modal";
@@ -71,6 +72,9 @@ export function Layout() {
   // A cost added from a trip or a friend's page belongs there.
   const openGroupId = matchPath("/groups/:id", pathname)?.params.id;
   const openGroup = state.groups.find((group) => group.id === openGroupId && group.status !== "closed");
+  // A cost added while looking at a closed group must not land in another one unannounced.
+  const [elsewhere, setElsewhere] = useState(false);
+  const closedGroup = elsewhere ? undefined : state.groups.find((group) => group.id === openGroupId && group.status === "closed");
   const openFriendId = matchPath("/friends/:id", pathname)?.params.id;
   const openFriend = openFriendId !== currentPersonId && openFriendId ? peopleById.get(openFriendId) : undefined;
   const showGlobalAddExpense = ["/", "/activity", "/groups", "/reconciliation"].includes(pathname) || (POSTCARD && Boolean(openGroup));
@@ -187,7 +191,8 @@ export function Layout() {
                     <span className="amount nav-amounts">
                       {balances.map(({ currency, balance }) => (
                         <span key={currency} className={balance > 0 ? "pos" : "neg"}>
-                          {formatMoney(Math.abs(balance), currency)}
+                          <span className="sr-only">{balance > 0 ? "owes you " : "you owe "}</span>
+                          <span aria-hidden="true">{balance > 0 ? "+" : "−"}</span>{formatMoney(Math.abs(balance), currency)}
                         </span>
                       ))}
                     </span>
@@ -197,6 +202,15 @@ export function Layout() {
             })}
         </nav>
 
+        {cloud.notStored && (
+          <aside className="moved-notice" aria-labelledby="not-stored-title">
+            <div>
+              <h2 id="not-stored-title">This device can’t save right now</h2>
+              <p role="alert">Keep FairShare open until your changes show as synced, or they will be lost. Freeing some space usually fixes this.</p>
+            </div>
+            <button className="btn btn-primary" type="button" onClick={() => void cloud.retry()}>Sync now</button>
+          </aside>
+        )}
         <UpdateNotice />
         <MovedNotice signedIn />
         <Outlet context={unread} />
@@ -255,7 +269,15 @@ export function Layout() {
 
       {addingFriend && <AddFriendModal onClose={() => setAddingFriend(false)} />}
       {addingGroup && <GroupModal onClose={() => setAddingGroup(false)} />}
-      {addingExpense && <DeferredAddExpenseModal groupId={openGroup?.id} friendId={openFriend?.id} onClose={() => setAddingExpense(false)} />}
+      {addingExpense && (closedGroup ? (
+        <ConfirmDialog
+          title={`“${closedGroup.name}” is closed`}
+          description="Reopen it from its settings to add a cost to it. Or add this cost somewhere else."
+          confirmLabel="Add it somewhere else"
+          onConfirm={() => setElsewhere(true)}
+          onCancel={() => setAddingExpense(false)}
+        />
+      ) : <DeferredAddExpenseModal groupId={openGroup?.id} friendId={openFriend?.id} onClose={() => { setAddingExpense(false); setElsewhere(false); }} />)}
       {inviting && <InvitationModal onClose={() => setInviting(false)} />}
       {installing && <InstallModal onClose={() => setInstalling(false)} />}
     </>

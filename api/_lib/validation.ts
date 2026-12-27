@@ -35,8 +35,12 @@ function list(value: unknown, field: string, max = 500): unknown[] {
   return value as unknown[];
 }
 
+/** Keeps one record from filling the ledger with fields nothing reads. */
+const fits = (value: unknown, max: number, field: string) => check(JSON.stringify(value).length <= max, `${field} is too large`);
+
 function person(value: unknown): void {
   const item = object(value, "person");
+  fits(item, 5_000, "person");
   required(item.id, "person id");
   required(item.name, "name");
   text(item.color, "color", 64);
@@ -46,6 +50,7 @@ function person(value: unknown): void {
 
 function group(value: unknown): void {
   const item = object(value, "group");
+  fits(item, 20_000, "group");
   required(item.id, "group id");
   required(item.name, "name");
   check(["trip", "home", "couple", "other"].includes(item.type as string), "group type");
@@ -104,6 +109,7 @@ function receipt(value: unknown): void {
 
 function expense(value: unknown): void {
   const item = object(value, "expense");
+  fits(item, 100_000, "expense");
   required(item.id, "expense id");
   required(item.description, "description", 1_000);
   number(item.amount, "amount");
@@ -146,6 +152,7 @@ function expense(value: unknown): void {
 
 function tripItem(value: unknown): void {
   const item = object(value, "place");
+  fits(item, 8_000, "place");
   required(item.id, "place id");
   required(item.groupId, "group");
   check(["stay", "place", "task", "cash"].includes(item.kind as string), "kind of place");
@@ -164,6 +171,7 @@ function tripItem(value: unknown): void {
 
 function settlement(value: unknown): void {
   const item = object(value, "payment");
+  fits(item, 2_000, "payment");
   required(item.id, "payment id");
   required(item.fromId, "payer");
   required(item.toId, "recipient");

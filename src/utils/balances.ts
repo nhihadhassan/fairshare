@@ -73,19 +73,93 @@ export function buildLedger(
   return ledger;
 }
 
-/** Keep like currencies together before netting debts across groups. */
+/** A repayment still due, in the group it is due in. */
+export interface GroupDebt extends SimplifiedDebt {
+  groupId: string | null;
+  currency: CurrencyCode;
+}
+
+/** What is owed, group by group, exactly as each group's own page shows it. */
+export function debtsByGroup(state: AppState): GroupDebt[] {
+  const books = new Map<string, { groupId: string | null; currency: CurrencyCode; ledger: PairwiseLedger }>();
+  function ledgerFor(groupId: string | null, currency: CurrencyCode): PairwiseLedger {
+    const key = `${currency}:${groupId ?? ""}`;
+    let book = books.get(key);
+    if (!book) books.set(key, book = { groupId, currency, ledger: new Map() });
+    return book.ledger;
+  }
+  for (const expense of state.expenses) applyExpense(ledgerFor(expense.groupId, expenseCurrency(state, expense)), expense);
+  for (const settlement of state.settlements) applySettlement(ledgerFor(settlement.groupId, settlementCurrency(state, settlement)), settlement);
+  return [...books.values()].flatMap(({ groupId, currency, ledger }) => {
+    const simplify = state.groups.find((group) => group.id === groupId)?.simplifyDebts;
+    return (simplify ? simplifyDebts(ledger) : rawDebts(ledger)).map((debt) => ({ ...debt, groupId, currency }));
+  });
+}
+
+/**
+ * Like currencies netted across groups, built from each group's repayments so
+ * that a friend's total always matches what the groups show.
+ */
 export function buildLedgersByCurrency(state: AppState): Map<CurrencyCode, PairwiseLedger> {
   const ledgers = new Map<CurrencyCode, PairwiseLedger>();
-  function ledgerFor(currency: CurrencyCode): PairwiseLedger {
-    const existing = ledgers.get(currency);
-    if (existing) return existing;
-    const ledger: PairwiseLedger = new Map();
-    ledgers.set(currency, ledger);
-    return ledger;
+  for (const { currency, fromId, toId, amount } of debtsByGroup(state)) {
+    let ledger = ledgers.get(currency);
+    if (!ledger) ledgers.set(currency, ledger = new Map());
+    addDebt(ledger, fromId, toId, amount);
   }
-  for (const expense of state.expenses) applyExpense(ledgerFor(expenseCurrency(state, expense)), expense);
-  for (const settlement of state.settlements) applySettlement(ledgerFor(settlementCurrency(state, settlement)), settlement);
   return ledgers;
+}
+
+export interface PaymentPart extends SimplifiedDebt {
+  groupId: string | null;
+}
+
+const isClosed = (state: AppState, groupId: string | null) =>
+  state.groups.some((group) => group.id === groupId && group.status === "closed");
+
+/** What `fromId` owes `toId` in closed groups, where nothing can be recorded until they are reopened. */
+export function closedBetween(state: AppState, { fromId, toId, currency }: { fromId: string; toId: string; currency: CurrencyCode }) {
+  let amount = 0;
+  const groupIds: string[] = [];
+  for (const debt of debtsByGroup(state)) {
+    if (debt.currency !== currency || !isClosed(state, debt.groupId)) continue;
+    const way = debt.fromId === fromId && debt.toId === toId ? 1 : debt.fromId === toId && debt.toId === fromId ? -1 : 0;
+    if (!way) continue;
+    amount += way * debt.amount;
+    groupIds.push(debt.groupId!);
+  }
+  return { amount, groupIds };
+}
+
+/**
+ * Where a payment between two people belongs. Closed groups are left alone. Paying the whole balance clears
+ * every group they owe each other in, both ways. Part of it goes to the largest
+ * debts first, and anything beyond them is kept outside any group.
+ */
+export function paymentParts(
+  state: AppState,
+  { fromId, toId, amount, currency }: { fromId: string; toId: string; amount: number; currency: CurrencyCode },
+): PaymentPart[] {
+  const between = debtsByGroup(state).filter((debt) => debt.currency === currency && !isClosed(state, debt.groupId)
+    && ((debt.fromId === fromId && debt.toId === toId) || (debt.fromId === toId && debt.toId === fromId)));
+  const forward = between.filter((debt) => debt.fromId === fromId).sort((a, b) => b.amount - a.amount);
+  const owed = between.reduce((sum, debt) => sum + (debt.fromId === fromId ? debt.amount : -debt.amount), 0);
+  const part = ({ groupId, fromId, toId, amount }: PaymentPart): PaymentPart => ({ groupId, fromId, toId, amount });
+  if (amount === owed) return between.map(part);
+
+  let left = amount;
+  const parts: PaymentPart[] = [];
+  for (const debt of forward) {
+    if (!left) break;
+    const paid = Math.min(left, debt.amount);
+    parts.push(part({ ...debt, amount: paid }));
+    left -= paid;
+  }
+  if (!left) return parts;
+  const outside = parts.find((item) => item.groupId === null);
+  if (outside) outside.amount += left;
+  else parts.push({ groupId: null, fromId, toId, amount: left });
+  return parts;
 }
 
 /** Net balance per person: positive = is owed money, negative = owes money. */
