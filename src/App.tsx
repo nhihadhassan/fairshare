@@ -1,4 +1,4 @@
-import { ClerkProvider, SignIn, useAuth, useClerk } from "@clerk/react";
+import { ClerkProvider, SignIn, SignUp, useAuth, useClerk } from "@clerk/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { accountIdFrom } from "./accountId";
@@ -95,6 +95,44 @@ function ProductRoutes() {
   );
 }
 
+/** FairShare is invitation-only, so its sign-in never offers to make an account. */
+const NO_SIGN_UP = { elements: { footerAction: { display: "none" } } };
+const NEW_PERSON = "fairshare-joining";
+
+/**
+ * Clerk's link says whether the invited address is new. Left to itself, its sign-in form
+ * sends new people to a page on another address. Remembered for this tab, because
+ * the form drops it from the address on its way through.
+ */
+function isNewPerson(search: string): boolean {
+  const status = new URLSearchParams(search).get("__clerk_status");
+  try {
+    if (status) sessionStorage.setItem(NEW_PERSON, status);
+    return (status ?? sessionStorage.getItem(NEW_PERSON)) === "sign_up";
+  } catch {
+    return status === "sign_up";
+  }
+}
+
+function JoinForm() {
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  const [creating, setCreating] = useState(() => isNewPerson(search));
+  if (!creating) return <SignIn routing="path" path="/join" appearance={NO_SIGN_UP} />;
+  return (
+    <>
+      <SignUp routing="path" path="/join" signInUrl="/" appearance={NO_SIGN_UP} />
+      <p className="auth-switch">
+        <button className="btn btn-secondary" type="button" onClick={() => {
+          try { sessionStorage.removeItem(NEW_PERSON); } catch { /* Nothing was kept. */ }
+          navigate("/join", { replace: true });
+          setCreating(false);
+        }}>I already have an account</button>
+      </p>
+    </>
+  );
+}
+
 function AuthShell({ joining = false }: { joining?: boolean }) {
   return (
     <div className="auth-page">
@@ -111,8 +149,8 @@ function AuthShell({ joining = false }: { joining?: boolean }) {
         </section>
         <div>
           {joining
-            ? <SignIn routing="path" path="/join" />
-            : <SignIn routing="hash" />}
+            ? <JoinForm />
+            : <SignIn routing="hash" appearance={NO_SIGN_UP} />}
           <p className="auth-legal"><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></p>
         </div>
       </main>

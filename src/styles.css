@@ -3126,7 +3126,7 @@ a.activity-row:hover {
 }
 
 .auth-legal a {
-  padding: 10px;
+  padding: 12px 10px;
   color: var(--color-text-secondary);
 }
 
@@ -3439,6 +3439,46 @@ a.activity-row:hover {
   margin: -2px 0 18px;
   color: var(--color-text-tertiary);
   font-size: 12px;
+}
+
+.invite-link {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.invite-joined {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--color-border-default);
+}
+
+.invite-joined h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.invite-joined ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.invite-joined li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 6px;
+}
+
+.invite-joined li > span:not(.avatar) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.auth-switch {
+  margin-top: 16px;
+  text-align: center;
 }
 
 .receipt-link {

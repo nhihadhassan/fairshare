@@ -1,5 +1,5 @@
 import { BlobPreconditionFailedError, del, get, head, put } from "@vercel/blob";
-import type { MutationCommand, ReceiptAttachment, WorkspaceEnvelopeV3 } from "../../src/types.js";
+import type { AccountLink, MutationCommand, ReceiptAttachment, WorkspaceEnvelopeV3 } from "../../src/types.js";
 import { applyFinancialMutation, changeIdOf, kindOf, receiptAfterEdit } from "../../src/domain.js";
 import { authorizeMutation, sessionFor } from "./authorization.js";
 import { clerkClient } from "./auth.js";
@@ -194,7 +194,7 @@ export async function resolveWorkspaceSession(accountId: string): Promise<Stored
       ? stored.envelope.ownerPersonId
       : await invitedPersonId(accountId);
     if (!personId || !stored.envelope.state.people.some((person) => person.id === personId)) {
-      throw new HttpError(403, "This account does not have an accepted invitation.");
+      throw new HttpError(403, "This sign-in has not been invited yet. Ask the person who runs your group to invite the email address you signed in with, or sign out and use another one.");
     }
     if (stored.envelope.accountLinks.some((link) => link.personId === personId && link.status === "active")) {
       throw new HttpError(409, "This person has already been claimed by another account.");
@@ -218,6 +218,55 @@ export async function resolveWorkspaceSession(accountId: string): Promise<Stored
     }
   }
   throw new HttpError(409, "The workspace changed while linking this account. Please try again.", "busy");
+}
+
+/** Saves a change to who can sign in. Only the owner can make one, and never to their own access. */
+async function changeAccess(ownerAccount: string, personId: string, kind: "removeAccess" | "connectAccount", change: (links: AccountLink[]) => AccountLink[]): Promise<void> {
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+    const stored = await resolveWorkspaceSession(ownerAccount);
+    const { envelope, session } = stored;
+    if (!session.capabilities.manageInvites) throw new HttpError(403, "Only the owner can change who has access.");
+    if (personId === envelope.ownerPersonId) throw new HttpError(409, "The owner's own access can't be changed here.");
+    if (!envelope.state.people.some((person) => person.id === personId)) throw new HttpError(404, "Person was not found.");
+    const accountLinks = change(envelope.accountLinks);
+    const claimed = accountLinks.some((link) => link.personId === personId && link.status === "active");
+    const next: WorkspaceEnvelopeV3 = {
+      ...envelope,
+      revision: envelope.revision + 1,
+      updatedAt: new Date().toISOString(),
+      accountLinks,
+      state: { ...envelope.state, people: envelope.state.people.map((person) => person.id === personId ? { ...person, claimed } : person) },
+    };
+    try {
+      return await writeWorkspace(next, stored, { kind, personId, at: Date.now() });
+    } catch (error) {
+      if (!cameSecond(error)) throw error;
+    }
+  }
+  throw new HttpError(409, "The workspace changed at the same time. Please try again.", "busy");
+}
+
+/** Their costs stay. The account stays listed as disabled, so its old invitation can't let it back in. Answers which accounts lost access. */
+export async function removeAccess(ownerAccount: string, personId: string): Promise<string[]> {
+  let removed: string[] = [];
+  await changeAccess(ownerAccount, personId, "removeAccess", (links) => {
+    const isTheirs = (link: AccountLink) => link.personId === personId && link.status === "active";
+    removed = links.filter(isTheirs).map((link) => link.accountId);
+    if (!removed.length) throw new HttpError(404, "This person has no account to remove.");
+    return links.map((link) => isTheirs(link) ? { ...link, status: "disabled" } : link);
+  });
+  return removed;
+}
+
+/** For someone who already has a sign-in, which an invitation can't be sent to. Also gives removed access back. */
+export async function connectAccount(ownerAccount: string, personId: string, accountId: string): Promise<void> {
+  await changeAccess(ownerAccount, personId, "connectAccount", (links) => {
+    if (links.some((link) => link.personId === personId && link.status === "active")) throw new HttpError(409, "This person has already claimed an account.");
+    if (accountId === process.env.SPLITWISER_OWNER_USER_ID?.trim() || links.some((link) => link.accountId === accountId && link.status === "active")) {
+      throw new HttpError(409, "That email address already belongs to someone else here.");
+    }
+    return [...links.filter((link) => link.accountId !== accountId), { accountId, personId, role: "member", status: "active", linkedAt: Date.now() }];
+  });
 }
 
 const isId = (value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 160;

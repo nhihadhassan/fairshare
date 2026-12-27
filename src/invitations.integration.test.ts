@@ -6,10 +6,16 @@ const mocks = vi.hoisted(() => ({
   revokeInvitation: vi.fn(),
   requireAccountId: vi.fn(),
   resolveWorkspaceSession: vi.fn(),
+  accountWithEmail: vi.fn(),
+  signOutEverywhere: vi.fn(),
+  connectAccount: vi.fn(),
+  removeAccess: vi.fn(),
 }));
 
 vi.mock("../api/_lib/auth.js", () => ({
   requireAccountId: mocks.requireAccountId,
+  accountWithEmail: mocks.accountWithEmail,
+  signOutEverywhere: mocks.signOutEverywhere,
   clerkClient: () => ({ invitations: {
     createInvitation: mocks.createInvitation,
     getInvitationList: mocks.getInvitationList,
@@ -19,6 +25,8 @@ vi.mock("../api/_lib/auth.js", () => ({
 
 vi.mock("../api/_lib/workspace.js", () => ({
   resolveWorkspaceSession: mocks.resolveWorkspaceSession,
+  connectAccount: mocks.connectAccount,
+  removeAccess: mocks.removeAccess,
 }));
 
 import handler from "../api/invitations.js";
@@ -47,7 +55,9 @@ describe("invitation entry route", () => {
       id: "invitation-safe",
       status: "pending",
       emailAddress: "invitee@example.test",
+      url: "https://clerk.example/v1/tickets/accept?ticket=made-up",
     });
+    mocks.accountWithEmail.mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -84,6 +94,34 @@ describe("invitation entry route", () => {
     expect(mocks.revokeInvitation.mock.invocationCallOrder[0]).toBeLessThan(mocks.createInvitation.mock.invocationCallOrder[0]);
   });
 
+  it("gives the owner the link to send themself, and uses the new address by default", async () => {
+    delete process.env.SPLITWISER_APP_URL;
+    const answer = await (await call("POST", { email: "invitee@example.test", personId: "invitee" })).json();
+    expect(answer).toMatchObject({ url: "https://clerk.example/v1/tickets/accept?ticket=made-up" });
+    expect(mocks.createInvitation.mock.calls[0][0].redirectUrl).toBe("https://fairshare.nhihadhassan.ca/join");
+  });
+
+  it("connects someone who already has a sign-in instead of inviting them", async () => {
+    mocks.accountWithEmail.mockResolvedValue("account-invitee");
+    const answer = await call("POST", { email: "Invitee@example.test", personId: "invitee" });
+    expect(await answer.json()).toEqual({ status: "connected", emailAddress: "invitee@example.test" });
+    expect(mocks.accountWithEmail).toHaveBeenCalledWith("invitee@example.test");
+    expect(mocks.connectAccount).toHaveBeenCalledWith("owner-account", "invitee", "account-invitee");
+    expect(mocks.revokeInvitation.mock.calls).toEqual([["typo"]]);
+    expect(mocks.createInvitation).not.toHaveBeenCalled();
+  });
+
+  it("removes access even when signing the person out fails", async () => {
+    mocks.removeAccess.mockResolvedValue(["account-invitee"]);
+    mocks.signOutEverywhere.mockRejectedValue(new Error("Clerk is down"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(await (await call("DELETE", { personId: "invitee" })).json()).toEqual({ personId: "invitee", status: "removed" });
+    expect(mocks.removeAccess).toHaveBeenCalledWith("owner-account", "invitee");
+    expect(mocks.signOutEverywhere).toHaveBeenCalledWith("account-invitee");
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
   it("lists and cancels waiting invitations", async () => {
     const list = await (await call("GET")).json() as { invitations: unknown[] };
     expect(list.invitations[0]).toEqual({ id: "typo", emailAddress: "invitte@example.test", personId: "invitee" });
@@ -96,6 +134,9 @@ describe("invitation entry route", () => {
   it.each(["GET", "POST", "DELETE"])("refuses %s from anyone but the owner", async (method) => {
     mocks.resolveWorkspaceSession.mockResolvedValue({ envelope: {}, session: { capabilities: { manageInvites: false } } });
     expect((await call(method, method === "GET" ? undefined : { id: "typo" })).status).toBe(403);
+    if (method === "DELETE") expect((await call(method, { personId: "invitee" })).status).toBe(403);
+    expect(mocks.removeAccess).not.toHaveBeenCalled();
+    expect(mocks.connectAccount).not.toHaveBeenCalled();
     expect(mocks.revokeInvitation).not.toHaveBeenCalled();
     expect(mocks.getInvitationList).not.toHaveBeenCalled();
   });

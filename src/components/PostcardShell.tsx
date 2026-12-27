@@ -91,11 +91,14 @@ export function HideAmounts() {
   );
 }
 
-function AccountItem({ onChoose }: { onChoose: () => void }) {
+/** Deleting the owner's sign-in would leave nobody able to invite people or open backups. */
+const OWNER_PROFILE = { elements: { profileSection__danger: { display: "none" } } };
+
+function AccountItem({ owner, onChoose }: { owner: boolean; onChoose: () => void }) {
   const clerk = useClerk();
   const { isSignedIn } = useAuth();
   if (!isSignedIn) return null;
-  return <button type="button" onClick={() => { onChoose(); clerk.openUserProfile(); }}><NavIcon type="overview" /> Sign-in and security</button>;
+  return <button type="button" onClick={() => { onChoose(); clerk.openUserProfile(owner ? { appearance: OWNER_PROFILE } : undefined); }}><NavIcon type="overview" /> Sign-in and security</button>;
 }
 
 /** Everything that is not about the open trip, behind the person's own face. */
@@ -123,7 +126,7 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
             <Link to="/?view=all" onClick={close}><NavIcon type="overview" /> All balances</Link>
             <Link to="/groups" onClick={close}><NavIcon type="groups" /> Trips and groups</Link>
             <Link to="/activity" onClick={close}><NavIcon type="activity" /> Activity {unread > 0 && <span className="unread-badge">{unread}<span className="sr-only"> unread</span></span>}</Link>
-            {session.capabilities.manageInvites && <button type="button" onClick={choose(onInvite)}><NavIcon type="groups" /> Invitations</button>}
+            {session.capabilities.manageInvites && <button type="button" onClick={choose(onInvite)}><NavIcon type="groups" /> People and invitations</button>}
             {session.capabilities.reconcile && <Link to="/reconciliation" onClick={close}><NavIcon type="reconciliation" /> Reconciliation</Link>}
             {session.capabilities.notify && !isOldAddress() && <button type="button" onClick={choose(() => setNotify(true))}><NavIcon type="activity" /> Notifications</button>}
             <button type="button" onClick={choose(() => setPayPal(true))}><NavIcon type="settlements" /> How friends pay you</button>
@@ -131,7 +134,7 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
             {session.capabilities.readPictures && <button type="button" onClick={choose(() => setReading(true))}><NavIcon type="expenses" /> Read pictures with Google</button>}
             {canInstall() && <button type="button" onClick={choose(onInstall)}><NavIcon type="overview" /> Add to your phone</button>}
             {session.accountId !== "local-owner" && <button type="button" onClick={choose(() => setLost(true))}><NavIcon type="overview" /> Lost a phone?</button>}
-            {session.accountId !== "local-owner" && <AccountItem onChoose={close} />}
+            {session.accountId !== "local-owner" && <AccountItem owner={session.role === "owner"} onChoose={close} />}
             {requestSignOut && <button type="button" onClick={choose(requestSignOut)}><span className="nav-mark"><SignOutIcon /></span> Sign out</button>}
           </div>
         </Modal>
