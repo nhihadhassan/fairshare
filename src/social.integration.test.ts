@@ -16,7 +16,13 @@ vi.mock("@upstash/redis", () => ({
       return next;
     }
     async expire() { return 1; }
-    async set(key: string, value: unknown) { redisMemory.values.set(key, structuredClone(value)); return "OK"; }
+    async set(key: string, value: unknown, options?: { nx?: boolean }) {
+      if (options?.nx && redisMemory.values.has(key)) return null;
+      redisMemory.values.set(key, structuredClone(value));
+      return "OK";
+    }
+    async del(key: string) { return redisMemory.values.delete(key) ? 1 : 0; }
+    async decr(key: string) { const next = (redisMemory.counters.get(key) ?? 0) - 1; redisMemory.counters.set(key, next); return next; }
     async get(key: string) { return structuredClone(redisMemory.values.get(key) ?? null); }
     async mget(...keys: string[]) { return keys.map((key) => structuredClone(redisMemory.values.get(key) ?? null)); }
     async zadd(key: string, entry: { score: number; member: string }) {

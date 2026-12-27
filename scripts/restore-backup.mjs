@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { get, put } from "@vercel/blob";
+import { get, head, put } from "@vercel/blob";
 import { assertManifest, preservationManifest, validateState } from "./migrate-workspace-v3.mjs";
 
 const WORKSPACE_PATH = "private/workspace-v3.json";
@@ -28,6 +28,16 @@ export function restoredEnvelope(backup, current, now = new Date()) {
     accountLinks,
     state: { ...backup.state, people: backup.state.people.map((person) => ({ ...person, claimed: linked.has(person.id) })) },
   };
+}
+
+/** A backup holds the costs, not their photos, so say which photos are gone. */
+async function missingPhotos(state, token) {
+  const missing = [];
+  for (const { description, date, receipt } of state.expenses) {
+    if (!receipt) continue;
+    await head(receipt.storagePath, { token }).catch(() => missing.push(`${date} ${description}`));
+  }
+  return missing;
 }
 
 async function read(path, token) {
@@ -63,6 +73,7 @@ export async function restore({ input, from, write = false, token }) {
     backupFrom: backup.updatedAt,
     now: currentCounts,
     afterRestore: preservationManifest(next.state).counts,
+    missingPhotos: await missingPhotos(next.state, token),
   };
   if (!write) return { mode: "dry-run", ...summary };
 
@@ -82,6 +93,7 @@ export async function restore({ input, from, write = false, token }) {
   });
   const verified = await read(WORKSPACE_PATH, token);
   assertManifest(preservationManifest(JSON.parse(verified.text).state), preservationManifest(next.state));
+  // Verified covers the ledger. Anything in missingPhotos has to be attached again.
   return { mode: "restored-and-verified", ...summary, revision: next.revision, previousCopy };
 }
 

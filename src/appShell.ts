@@ -1,3 +1,4 @@
+import { appBuild } from "./appBuild";
 import { useSyncExternalStore } from "react";
 import { isOldAddress } from "./site";
 
@@ -44,7 +45,7 @@ function checkForUpdate() {
 /** Reads the oldest version the server still accepts, sent only when one is set. */
 export function noteServerVersion(response: Response) {
   const oldest = Number(response.headers.get("X-FairShare-Minimum"));
-  if (response.status !== 426 && !(oldest > __APP_BUILD__)) return;
+  if (response.status !== 426 && !(oldest > appBuild())) return;
   if (!shell.updateRequired) change({ updateRequired: true });
   if (!shell.updateReady) checkForUpdate();
 }

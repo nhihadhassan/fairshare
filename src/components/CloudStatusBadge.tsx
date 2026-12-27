@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { appBuild } from "../appBuild";
 import { useAppShell } from "../appShell";
 import { itemFor, targetOf } from "../domain";
 import { familyOf, type ParkedChange } from "../offline";
@@ -197,7 +198,7 @@ export function CloudStatusBadge() {
             {cloud.parked.length > 0 && <HeldChanges parked={cloud.parked} />}
             <StuckPhotos />
             {cloud.lastSavedAt && <small>Last saved {new Date(cloud.lastSavedAt).toLocaleString()}</small>}
-            {opensOffline && <small>This device can open FairShare without internet. Version {__APP_BUILD__}</small>}
+            {opensOffline && <small>This device can open FairShare without internet. Version {appBuild()}</small>}
             {opensOffline && <ReceiptReaderSetting />}
             <BackupPanel />
           </div>

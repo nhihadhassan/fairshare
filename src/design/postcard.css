@@ -112,6 +112,17 @@
 
 /* ---- Everywhere ---- */
 
+/* The balance on a friend's page lines up with the heading and the list. */
+[data-look="postcard"] main.pane > .balance-strip .cell {
+  padding-inline: 0;
+}
+
+/* Readable against both the light and the dark fields. */
+[data-look="postcard"] :is(input, textarea)::placeholder {
+  color: var(--mute);
+  opacity: 1;
+}
+
 [data-look="postcard"] body {
   font-size: 16px;
   line-height: 1.45;
@@ -691,6 +702,7 @@
 
 .trip-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 18px;
 }
@@ -2063,7 +2075,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   [data-look="postcard"] :is(.modal, .undo-toast, .trip-body, .just-added) {
-    animation: postcard-fade 200ms ease-out;
+    animation: postcard-fade 200ms ease-out !important;
+    animation-duration: 200ms !important;
   }
 
   [data-look="postcard"] :is(.btn, .mobile-nav a, .mobile-nav button, .person-menu, .chip, .place-vote):active {

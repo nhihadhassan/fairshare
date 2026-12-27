@@ -4,7 +4,7 @@ import { applyFinancialMutation, changeIdOf, kindOf, receiptAfterEdit } from "..
 import { authorizeMutation, sessionFor } from "./authorization.js";
 import { clerkClient } from "./auth.js";
 import { keepHourlyBackup } from "./backups.js";
-import { announceRevision, spendWrites } from "./freshness.js";
+import { announceRevision, spendMemberWrites, spendWrites } from "./freshness.js";
 import { HttpError } from "./http.js";
 import { type LedgerChange, LedgerChangedError, readLedger, saveLedger, usesDatabase } from "./ledgerDatabase.js";
 import { isReceiptPath } from "./receiptPaths.js";
@@ -12,6 +12,7 @@ import { validateMutation } from "./validation.js";
 
 const WORKSPACE_PATH = "private/workspace-v3.json";
 const MAX_MUTATION_IDS = 2_000;
+const MEMBER_LEDGER_LIMIT = 3_500_000;
 const MAX_RETRIES = 4;
 
 type StoredWorkspace = { envelope: WorkspaceEnvelopeV3; etag: string };
@@ -300,6 +301,15 @@ export async function applyMutationCommand(accountId: string, command: MutationC
       receiptUsageBytes: validated.receiptUsageBytes,
       state,
     };
+    if (stored.session.role !== "owner") {
+      // Phones read the whole ledger in one answer, which the host limits in size.
+      const size = JSON.stringify(envelope.state).length;
+      if (size > MEMBER_LEDGER_LIMIT && size > JSON.stringify(stored.envelope.state).length) {
+        throw new HttpError(413, "The ledger is full, so nothing more can be added. Ask the owner to make room.", "invalid");
+      }
+      // Not a refusal: the change stays queued on the phone.
+      if (!await spendMemberWrites(accountId)) throw new HttpError(503, "You have saved a lot in a short time, so this will be sent later. It is safe on this device.");
+    }
     try {
       await writeWorkspace(envelope, stored, { kind: command.mutation.type, personId: stored.session.personId, at: now, command: validated.command });
       const removable = validated.removedReceiptPaths.filter(isReceiptPath);

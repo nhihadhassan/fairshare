@@ -1,3 +1,4 @@
+import { appBuild } from "./appBuild";
 import { accountIdFrom } from "./accountId";
 import { signInKey } from "./signInKey";
 import { noteServerVersion } from "./appShell";
@@ -126,7 +127,7 @@ export async function sendMutation(getToken: TokenProvider, command: MutationCom
       headers: {
         ...(await authorizedHeaders(getToken)),
         "Content-Type": payload.contentType,
-        "X-FairShare-Build": String(__APP_BUILD__),
+        "X-FairShare-Build": String(appBuild()),
       },
       body: payload.body,
       signal,

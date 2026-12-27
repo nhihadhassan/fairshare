@@ -68,6 +68,8 @@ async function open(expense?: Expense) {
     state, currentPersonId: "me", session: { accountId: "local" }, peopleById: new Map(state.people.map((person) => [person.id, person])),
     photos: { waiting: [], problems: {} },
     saveExpense: async (action: { expense: Expense }) => { dispatched.push(action.expense); },
+    offerUndo: () => undefined,
+    currentState: () => (store.current as { state: { expenses: Expense[] } }).state,
   };
   await act(async () => root.render(<MemoryRouter><AddExpenseModal onClose={() => undefined} groupId="group-coast" expense={expense} /></MemoryRouter>));
   if (browser.text().includes("All details")) await click("All details");
@@ -301,6 +303,7 @@ describe("foreign costs in the list", () => {
       state, currentPersonId: "me", peopleById: new Map(state.people.map((person) => [person.id, person])),
       dispatch: (action: { expense: Expense }) => dispatched.push(action.expense),
       photos: { waiting: [], problems: {} },
+      offerUndo: () => undefined, currentState: () => state,
     };
     await act(async () => root.render(<ExpenseList expenses={state.expenses} settlements={[]} emptyMessage="None" />));
     await act(async () => props(nodes().find((node) => node.getAttribute("class") === "expense-row" || node.className === "expense-row")!).onClick());

@@ -90,3 +90,19 @@ export function percentageInputsFromAmounts(amounts: number[], total: number): s
   values[values.length - 1] = Number((100 - values.slice(0, -1).reduce((sum, value) => sum + value, 0)).toFixed(6));
   return values.map((value) => String(value));
 }
+
+/**
+ * Share counts aren't saved, so work out the smallest whole ones that give these
+ * amounts. When none do, a share of 1 stands for an average part.
+ */
+export function shareInputsFromAmounts(amounts: number[]): string[] {
+  const total = amounts.reduce((sum, amount) => sum + amount, 0);
+  const largest = Math.max(...amounts, 0);
+  if (largest <= 0 || amounts.some((amount) => amount < 0)) return amounts.map(() => "1");
+  for (let most = 1; most <= 100; most += 1) {
+    const weights = amounts.map((amount) => Math.round((amount * most) / largest));
+    // A cent either way is only where the leftover cents landed.
+    if (splitByWeights(total, weights).every((part, index) => Math.abs(part - amounts[index]) <= 1)) return weights.map(String);
+  }
+  return amounts.map((amount) => String(Number(((amount * amounts.length) / total).toFixed(4))));
+}

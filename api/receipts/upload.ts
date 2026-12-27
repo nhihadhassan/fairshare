@@ -1,7 +1,7 @@
 import { head } from "@vercel/blob";
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { requireAccountId } from "../_lib/auth.js";
-import { spendWrites } from "../_lib/freshness.js";
+import { spendMemberWrites, spendWrites } from "../_lib/freshness.js";
 import { errorResponse, HttpError, json, methodNotAllowed, readJson } from "../_lib/http.js";
 import { blobToken, resolveWorkspaceSession } from "../_lib/workspace.js";
 import { assertUploadAllowance } from "../_lib/uploads.js";
@@ -43,6 +43,7 @@ export default {
           const expectedPath = `private/receipts/${accountId}/${payload.receiptId}`;
           if (pathname !== expectedPath) throw new HttpError(400, "Receipt upload path is invalid.");
           if (await isStored(expectedPath)) throw new AlreadyStored();
+          if (session.role !== "owner" && !await spendMemberWrites(accountId, 2)) throw new HttpError(503, "You have added a lot of photos in a short time. Try again tomorrow. The cost can still be saved without one.");
           // Listing earlier uploads counts as a write too.
           if (!await spendWrites("photo", 2)) throw new HttpError(503, "The free storage allowance is almost used up, so photos are paused. The cost can still be saved without one.");
           await assertUploadAllowance(envelope, accountId, blobToken());

@@ -13,7 +13,7 @@ function saveFile(blob: Blob, fileName: string) {
 
 /** The owner's own copies of the whole ledger. */
 export function BackupPanel() {
-  const { getToken, session } = useStore();
+  const { getToken, session, cloud } = useStore();
   const [backups, setBackups] = useState<BackupSummary[] | null>(null);
   const [showing, setShowing] = useState(false);
   const [working, setWorking] = useState(false);
@@ -67,6 +67,10 @@ export function BackupPanel() {
         }}>{showing ? "Hide earlier copies" : "Show earlier copies"}</button>
       </div>
       {message && <p role={message.failed ? "alert" : "status"} className={message.failed ? "form-error" : undefined}>{message.text}</p>}
+      {/* A save in a later hour than the newest copy should have made another. */}
+      {backups?.[0] && cloud.lastSavedAt && Date.parse(cloud.lastSavedAt) - Date.parse(backups[0].savedAt) > 65 * 60_000 && (
+        <p role="alert" className="form-error">Automatic copies have stopped. Download a copy now to keep your latest changes.</p>
+      )}
       {showing && backups && (
         <ul className="backup-list" aria-label="Earlier copies">
           {backups.map((backup) => {

@@ -205,6 +205,10 @@ const CONFIRMED_FOR_MS = 10 * 60 * 1000;
 
 const MARKS_WAIT_MS = 2_500;
 
+/** A failed sync is tried again by itself, further apart each time. */
+const RETRY_FIRST_MS = 15_000;
+const RETRY_MOST_MS = 5 * 60_000;
+
 const EMPTY_QUEUE: OfflineQueue = { outbox: [], parked: [], attempted: [] };
 
 export type CloudStatus = "local" | "offline" | "connecting" | "saving" | "synced" | "error" | "conflict";
@@ -219,6 +223,8 @@ interface CloudControls {
   queuedCount: number;
   /** Changes that could not be applied and need a decision. */
   parked: ParkedChange[];
+  /** Changes this device failed to store: closing the app before they sync loses them. */
+  notStored: boolean;
   retry: () => Promise<void>;
   refresh: () => Promise<void>;
   /** Makes a held change, and what was built on it, again on the current ledger. */
@@ -236,6 +242,10 @@ interface StoreValue {
   /** Signs out, asking first when changes have not been saved online. */
   requestSignOut: (() => void) | null;
   undo: { message: string; run: () => void } | null;
+  /** Shows Undo for a few seconds after something one tap could do by mistake. */
+  offerUndo: (message: string, run: () => void) => void;
+  /** The ledger as it is now, including changes made since the last render. */
+  currentState: () => AppState;
   cloud: CloudControls;
   /** Receipt photos on this device that the server does not have yet. */
   photos: WaitingPhotos;
@@ -318,6 +328,8 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
   /** New commands storage has not confirmed yet. */
   const unsaved = useRef(new Map<string, MutationCommand>());
   const commits = useRef(0);
+  const [notStored, setNotStored] = useState(false);
+  const failedSyncs = useRef(0);
   const sessionRef = useRef(session);
   const cloudRevision = useRef(0);
   /** The state exactly as the server last sent it. Any change made here replaces the state, which ends the match. */
@@ -326,6 +338,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
   const refreshAfterFlush = useRef(false);
   const connection = useRef<AbortController | null>(null);
   const pulling = useRef<AbortSignal | null>(null);
+  const [offered, setOffered] = useState<{ message: string; run: () => void } | null>(null);
   const undoTimer = useRef<number | null>(null);
   const signedInRef = useRef(signedIn);
   signedInRef.current = signedIn;
@@ -352,6 +365,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       const result = await updateOfflineQueue(accountId, { ...change, add }, cloudRevision.current);
       for (const command of [...add, ...requeued]) unsaved.current.delete(command.id);
       commits.current -= 1;
+      setNotStored(unsaved.current.size > 0);
       if (!commits.current) {
         const memory = queueRef.current;
         const known = new Set([...memory.outbox, ...memory.parked.map((entry) => entry.command)].map((command) => command.id));
@@ -363,11 +377,12 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
         }
         setMemory(result.queue);
       }
-      return result;
+      return { ...result, stored: true };
     } catch {
-      // Storage is unavailable: carry on from memory and try again with the next change.
+      // Storage is unavailable: carry on from memory, say so, and try again with the next change.
       commits.current -= 1;
-      return optimistic;
+      setNotStored(unsaved.current.size > 0);
+      return { ...optimistic, stored: unsaved.current.size === 0 };
     }
   }, [accountId, setMemory]);
 
@@ -599,16 +614,35 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
     return () => window.clearTimeout(wait);
   }, [autoFlushEnabled, flushOutbox, queue.outbox]);
 
+  useEffect(() => {
+    if (cloudStatus === "synced") failedSyncs.current = 0;
+    if (cloudStatus !== "error" || localOnly || !sessionRef.current) return;
+    const wait = window.setTimeout(() => {
+      failedSyncs.current += 1;
+      if (queueRef.current.outbox.length) void flushOutbox();
+      else void pullFromCloud();
+    }, Math.min(RETRY_FIRST_MS * 2 ** failedSyncs.current, RETRY_MOST_MS));
+    return () => window.clearTimeout(wait);
+  }, [cloudStatus, flushOutbox, localOnly, pullFromCloud]);
+
+  // Closing now would lose what the device could not store.
+  useEffect(() => {
+    if (!notStored) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [notStored]);
+
   // Changes picked up from another window while idle still need sending.
   useEffect(() => {
     if (cloudStatus === "synced" && queue.outbox.length) setCloudStatus(navigator.onLine ? "saving" : "offline");
   }, [cloudStatus, queue.outbox.length]);
 
-  const enqueueMutation = useCallback((action: FinancialMutation, offerUndo = false, id?: string): Promise<unknown> | undefined => {
+  const enqueueMutation = useCallback((action: FinancialMutation, offerUndo = false, id?: string): Promise<{ stored: boolean }> | undefined => {
     const activeSession = sessionRef.current;
     if (!activeSession) return;
     const command = createCommand(stateRef.current, queueRef.current.outbox, cloudRevision.current, action, id);
-    let stored: Promise<unknown> | undefined;
+    let stored: Promise<{ stored: boolean }> | undefined;
     // Apply against the state from the current rendered interaction, then
     // advance the synchronous ref used by offline and undo bookkeeping. A
     // domain error thrown during reducer rendering would unmount the app.
@@ -621,6 +655,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
     }
     if (offerUndo && action.type === "addExpense") {
       if (undoTimer.current) window.clearTimeout(undoTimer.current);
+      setOffered(null);
       setUndoTarget({ expenseId: action.expense.id, commandId: command.id, description: action.expense.description });
       undoTimer.current = window.setTimeout(() => setUndoTarget(null), 8_000);
     }
@@ -643,7 +678,9 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       const present = stateRef.current.expenses.find((expense) => expense.id === expenseId)?.receipt;
       const replaces = present && present.createdBy === receipt.createdBy ? present.id : chosen;
       // The same id every time, so a photo sent from two windows is attached once.
-      await enqueueMutation({ type: "attachReceipt", expenseId, receipt, replaces }, false, `photo-${id}`);
+      const saved = await enqueueMutation({ type: "attachReceipt", expenseId, receipt, replaces }, false, `photo-${id}`);
+      // Calling it queued would let the only copy of the photo be removed.
+      if (saved && !saved.stored) throw new Error("This device couldn’t save the change, so the photo is kept here.");
     }, [enqueueMutation]),
     checkLedger: useCallback(() => pullFromCloud({ background: true, full: true }), [pullFromCloud]),
   });
@@ -698,6 +735,14 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       enqueueMutation({ type: "deleteExpense", expenseId: undoTarget.expenseId });
     }
   }, [commitQueue, discardPhotos, enqueueMutation, localOnly, undoTarget, waitingPhotos]);
+
+  const offerUndo = useCallback((message: string, run: () => void) => {
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    setUndoTarget(null);
+    setOffered({ message, run: () => { setOffered(null); run(); } });
+    undoTimer.current = window.setTimeout(() => setOffered(null), 8_000);
+  }, []);
+  const currentState = useCallback(() => stateRef.current, []);
 
   const retryCloud = useCallback(async () => {
     if (sessionRef.current && queueRef.current.outbox.length && cloudStatus !== "offline") await flushOutbox();
@@ -774,6 +819,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       pendingCount,
       queuedCount: queue.outbox.length,
       parked: queue.parked,
+      notStored,
       retry: retryCloud,
       refresh: () => pullFromCloud({ full: true }),
       retryParked,
@@ -784,6 +830,7 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       cloudStatus,
       discardParked,
       lastSavedAt,
+      notStored,
       pendingCount,
       photoStuck,
       pullFromCloud,
@@ -806,9 +853,11 @@ export function StoreProvider({ children, accountId, getToken: sessionToken, sig
       currentPersonId: session.personId,
       getToken: getToken ?? null,
       requestSignOut: signOut.request,
-      undo: undoTarget ? { message: `Added ${undoTarget.description}`, run: undoLastExpense } : null,
+      undo: undoTarget ? { message: `Added ${undoTarget.description}`, run: undoLastExpense } : offered,
+      offerUndo,
+      currentState,
     }) : null,
-    [cloud, dispatch, getToken, peopleById, photos, saveExpense, session, signOut.request, state, undoLastExpense, undoTarget],
+    [cloud, currentState, dispatch, getToken, offerUndo, offered, peopleById, photos, saveExpense, session, signOut.request, state, undoLastExpense, undoTarget],
   );
   if (!value) {
     return (

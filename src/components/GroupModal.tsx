@@ -177,6 +177,8 @@ export function GroupModal({ onClose, group, like }: { onClose: () => void; grou
               type="button"
               className={`chip ${icon === motif ? "on" : ""}`}
               aria-pressed={icon === motif}
+              aria-label={`${motif.replace(/-/g, " ")} icon`}
+              title={motif.replace(/-/g, " ")}
               onClick={() => setIcon(motif)}
             >
               <DestinationIcon motif={motif} size={16} />

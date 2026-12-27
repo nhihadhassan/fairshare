@@ -71,8 +71,28 @@ async function consumeWriteAllowance(redis: Redis, accountId: string): Promise<v
   if (accountCount === 1) void redis.expire(accountKey, 3_456_000);
   if (workspaceCount === 1) void redis.expire(workspaceKey, 3_456_000);
   if (!withinSocialWriteAllowance(accountCount, workspaceCount)) {
+    // A refused write is not one, and must not count against everyone.
+    await Promise.all([redis.decr(accountKey), redis.decr(workspaceKey)]);
     throw new HttpError(429, "Discussion has reached its free monthly safety limit and is read-only.");
   }
+}
+
+const LOCK_SECONDS = 5;
+
+/** One change to a message at a time, so two taps cannot undo each other or bring back a deleted one. */
+async function alone<T>(redis: Redis, itemId: string, work: () => Promise<T>): Promise<T> {
+  const lock = `social:lock:${itemId}`;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (await redis.set(lock, 1, { nx: true, ex: LOCK_SECONDS })) {
+      try {
+        return await work();
+      } finally {
+        await redis.del(lock);
+      }
+    }
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+  }
+  throw new HttpError(409, "That message is busy. Try again.");
 }
 
 /** One command for a whole page of messages, to spare the free allowance. */
@@ -173,12 +193,14 @@ export async function editSocial(
   const cleanBody = body.trim();
   if (!cleanBody || cleanBody.length > 2_000) throw new HttpError(400, "Message must be between 1 and 2,000 characters.");
   const redis = redisClient();
-  const item = await mutableItem(redis, envelope, session, itemId);
-  if (!canManageSocialItem(session, item)) throw new HttpError(403, "You can only edit your own message.");
-  await consumeWriteAllowance(redis, session.accountId);
-  const next = { ...item, body: cleanBody, updatedAt: Date.now() };
-  await redis.set(itemKey(item.id), next);
-  return next;
+  return alone(redis, itemId, async () => {
+    const item = await mutableItem(redis, envelope, session, itemId);
+    if (!canManageSocialItem(session, item)) throw new HttpError(403, "You can only edit your own message.");
+    await consumeWriteAllowance(redis, session.accountId);
+    const next = { ...item, body: cleanBody, updatedAt: Date.now() };
+    await redis.set(itemKey(item.id), next);
+    return next;
+  });
 }
 
 export async function deleteSocial(
@@ -187,12 +209,14 @@ export async function deleteSocial(
   itemId: string,
 ): Promise<SocialItem> {
   const redis = redisClient();
-  const item = await mutableItem(redis, envelope, session, itemId);
-  if (!canManageSocialItem(session, item)) throw new HttpError(403, "You can only delete your own message.");
-  await consumeWriteAllowance(redis, session.accountId);
-  const next = { ...item, body: "", deletedAt: Date.now(), updatedAt: Date.now(), reactions: [] };
-  await redis.set(itemKey(item.id), next);
-  return next;
+  return alone(redis, itemId, async () => {
+    const item = await mutableItem(redis, envelope, session, itemId);
+    if (!canManageSocialItem(session, item)) throw new HttpError(403, "You can only delete your own message.");
+    await consumeWriteAllowance(redis, session.accountId);
+    const next = { ...item, body: "", deletedAt: Date.now(), updatedAt: Date.now(), reactions: [] };
+    await redis.set(itemKey(item.id), next);
+    return next;
+  });
 }
 
 export async function reactToSocial(
@@ -203,13 +227,15 @@ export async function reactToSocial(
 ): Promise<SocialItem> {
   if (!ALLOWED_REACTIONS.has(emoji)) throw new HttpError(400, "Reaction is not supported.");
   const redis = redisClient();
-  const item = await mutableItem(redis, envelope, session, itemId);
-  if (item.deletedAt) throw new HttpError(409, "Deleted messages cannot be reacted to.");
-  await consumeWriteAllowance(redis, session.accountId);
-  const reactions = toggleReaction(item.reactions, session.personId, emoji);
-  const next = { ...item, reactions, updatedAt: Date.now() };
-  await redis.set(itemKey(item.id), next);
-  return next;
+  return alone(redis, itemId, async () => {
+    const item = await mutableItem(redis, envelope, session, itemId);
+    if (item.deletedAt) throw new HttpError(409, "Deleted messages cannot be reacted to.");
+    await consumeWriteAllowance(redis, session.accountId);
+    const reactions = toggleReaction(item.reactions, session.personId, emoji);
+    const next = { ...item, reactions, updatedAt: Date.now() };
+    await redis.set(itemKey(item.id), next);
+    return next;
+  });
 }
 
 export async function markSocialRead(access: CheckedAccess, groupId: string, cursor: number): Promise<void> {
