@@ -4,8 +4,7 @@
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'; object-src 'none'; base-uri 'self'" },
-        { "key": "Content-Security-Policy-Report-Only", "value": "script-src 'self' 'wasm-unsafe-eval' https://*.clerk.accounts.dev https://clerk.fairshare.nhihadhassan.ca https://challenges.cloudflare.com https://cdn.protect.clerk.com https://*.client.protect.clerk.com blob:; worker-src 'self' blob:; connect-src 'self' blob: data: https://*.clerk.accounts.dev https://clerk.fairshare.nhihadhassan.ca https://clerk-telemetry.com https://*.client.protect.clerk.com:* https://vercel.com https://*.blob.vercel-storage.com https://tiles.openfreemap.org https://photon.komoot.io https://api.frankfurter.dev" },
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; script-src 'self' 'wasm-unsafe-eval' https://*.clerk.accounts.dev https://clerk.fairshare.nhihadhassan.ca https://challenges.cloudflare.com https://cdn.protect.clerk.com https://*.client.protect.clerk.com blob:; worker-src 'self' blob:; connect-src 'self' blob: data: https://*.clerk.accounts.dev https://clerk.fairshare.nhihadhassan.ca https://clerk-telemetry.com https://*.client.protect.clerk.com:* https://vercel.com https://*.blob.vercel-storage.com https://tiles.openfreemap.org https://photon.komoot.io https://api.frankfurter.dev" },
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "X-Frame-Options", "value": "DENY" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
