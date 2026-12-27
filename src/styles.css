@@ -2982,6 +2982,11 @@ a.activity-row:hover {
   gap: clamp(36px, 8vw, 120px);
 }
 
+/* Clerk sizes its form by the window, which is wider than the space beside our margins on phones. */
+.auth-shell :is(.cl-rootBox, .cl-cardBox) {
+  max-width: 100%;
+}
+
 .moved-notice {
   grid-column: 1 / -1;
   display: flex;
@@ -3648,7 +3653,7 @@ a.activity-row:hover {
   }
 
   .auth-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
   }
 
