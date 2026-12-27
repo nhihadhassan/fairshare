@@ -10,9 +10,13 @@ const setups = {} as { test: Setup; live: Setup };
 const encode = (value: string | ArrayBuffer) => btoa(typeof value === "string" ? value : String.fromCharCode(...new Uint8Array(value)))
   .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-async function token(setup: Setup, claims: Record<string, unknown>, origin = NEW_SITE_URL) {
+// Clerk marks each kind of token it signs; only this kind is a sign-in.
+const SESSION = "cl_B7d4PD111AAA";
+const TEMPLATE = "cl_B7d4PD222AAA";
+
+async function token(setup: Setup, claims: Record<string, unknown>, origin = NEW_SITE_URL, cat: string | undefined = SESSION) {
   const now = Math.floor(Date.now() / 1000);
-  const body = [{ alg: "RS256", typ: "JWT", kid: setup.kid }, { iss: setup.issuer, azp: origin, sid: "sess_1", iat: now - 5, nbf: now - 5, exp: now + 60, ...claims }]
+  const body = [{ alg: "RS256", typ: "JWT", kid: setup.kid, cat }, { iss: setup.issuer, azp: origin, sid: "sess_1", iat: now - 5, nbf: now - 5, exp: now + 60, ...claims }]
     .map((part) => encode(JSON.stringify(part))).join(".");
   return `${body}.${encode(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", setup.pair.privateKey, new TextEncoder().encode(body)))}`;
 }
@@ -56,6 +60,10 @@ describe("moving to Clerk's live setup", () => {
 
   it("refuses earlier sign-ins at the new address", async () => {
     expect(await account(await token(setups.test, { sub: "user_old" }))).toBe(401);
+  });
+
+  it.each([[TEMPLATE], [""]])("refuses a token that Clerk signed for something other than signing in: %j", async (cat) => {
+    expect(await account(await token(setups.live, { sub: "user_new", userId: "user_new" }, NEW_SITE_URL, cat))).toBe(401);
   });
 
   it("refuses a changed token", async () => {
