@@ -5,6 +5,7 @@ import { formatMoney } from "../utils/money";
 import { expenseCurrency, settlementCurrency } from "../utils/currency";
 import { calendarDate, dayLabel, monthDay, relativeTime } from "../utils/dates";
 import { Avatar } from "../components/Avatar";
+import { RecentlyDeleted } from "../components/RecentlyDeleted";
 import { CategoryIcon } from "../components/Icons";
 import { loadAllSocial } from "../social";
 import { tripLink } from "../tripViews";
@@ -208,6 +209,7 @@ export function ActivityPage() {
             <div>No activity matches these filters.</div>
           </div>
         )}
+        <RecentlyDeleted groupId={groupFilter === "all" ? undefined : groupFilter === "none" ? null : groupFilter} />
         <div className="activity-timeline">
           {items.map((item, index) => {
             const showDayHeader = index === 0 || items[index - 1].date !== item.date;

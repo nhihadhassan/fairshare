@@ -395,7 +395,7 @@ describe("another window of the same account", () => {
 describe("undo", () => {
   it("removes a queued cost, and deletes one already saved", async () => {
     await queueOfflineExpense();
-    await act(async () => store().undo!.run());
+    await act(async () => store().undo!.run!());
     await settle();
     expect(saved()?.outbox).toEqual([]);
     expect(store().state.expenses.some((item) => item.id === "expense-offline")).toBe(false);
@@ -403,7 +403,7 @@ describe("undo", () => {
     await act(async () => store().cloud.refresh());
     await settle();
     await addExpense("expense-sent");
-    await act(async () => store().undo!.run());
+    await act(async () => store().undo!.run!());
     await settle();
     expect(mutations().map((request) => request.command!.mutation.type)).toEqual(["addExpense", "deleteExpense"]);
     expect(mutations()[1].command!.basedOnChangeId).toBe(mutations()[0].command!.id);

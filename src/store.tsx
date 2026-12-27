@@ -73,7 +73,7 @@ export type Action =
   | { type: "deleteSettlement"; settlementId: string }
   | { type: "setTripStatus"; groupId: string; status: "open" | "closed"; reason?: string; allowUnreconciled?: boolean }
   | { type: "updateReconciliation"; reconciliation: ReconciliationState }
-  | Extract<FinancialMutation, { type: "addTripItems" | "updateTripItem" | "deleteTripItem" | "setTripMarks" | "confirmSettlement" | "setPayPal" | "pickItems" }>
+  | Extract<FinancialMutation, { type: "addTripItems" | "updateTripItem" | "deleteTripItem" | "setTripMarks" | "confirmSettlement" | "setPayPal" | "pickItems" | "restoreRemoved" | "makeRepeats" | "addCosts" | "setUsualSplit" }>
   | { type: "applyCommand"; mutation: FinancialMutation; actorPersonId: string }
   | { type: "replace"; state: AppState }
   | { type: "hydrate"; state: AppState };
@@ -150,6 +150,10 @@ export function reducer(state: AppState, action: Action): AppState {
     case "confirmSettlement":
     case "pickItems":
     case "setPayPal":
+    case "restoreRemoved":
+    case "makeRepeats":
+    case "addCosts":
+    case "setUsualSplit":
     case "setTripStatus":
       return applyFinancialMutation(state, action, state.people[0]?.id ?? ME);
     case "replace":
@@ -248,7 +252,7 @@ interface StoreValue {
   forgetAccount: (() => Promise<void>) | null;
   /** Set only in the sample trip, where nothing is saved. */
   leaveSample: (() => void) | null;
-  undo: { message: string; run: () => void } | null;
+  undo: { message: string; run?: () => void } | null;
   /** Shows Undo for a few seconds after something one tap could do by mistake. */
   offerUndo: (message: string, run: () => void) => void;
   /** The ledger as it is now, including changes made since the last render. */
@@ -360,7 +364,7 @@ export function StoreProvider({ children, accountId, spaceId, onSpace, noSpace, 
   const refreshAfterFlush = useRef(false);
   const connection = useRef<AbortController | null>(null);
   const pulling = useRef<AbortSignal | null>(null);
-  const [offered, setOffered] = useState<{ message: string; run: () => void } | null>(null);
+  const [offered, setOffered] = useState<{ message: string; run?: () => void } | null>(null);
   const undoTimer = useRef<number | null>(null);
   const signedInRef = useRef(signedIn);
   signedInRef.current = signedIn;
@@ -758,6 +762,8 @@ export function StoreProvider({ children, accountId, spaceId, onSpace, noSpace, 
       const nextState = {
         ...without,
         financialActivity: without.financialActivity?.filter((event) => event.entityId !== undoTarget.expenseId),
+        // It was never sent, so there is nothing to put back.
+        removed: without.removed?.filter((item) => item.expense?.id !== undoTarget.expenseId),
       };
       stateRef.current = nextState;
       rawDispatch({ type: "hydrate", state: nextState });
@@ -772,7 +778,18 @@ export function StoreProvider({ children, accountId, spaceId, onSpace, noSpace, 
   const offerUndo = useCallback((message: string, run: () => void) => {
     if (undoTimer.current) window.clearTimeout(undoTimer.current);
     setUndoTarget(null);
-    setOffered({ message, run: () => { setOffered(null); run(); } });
+    setOffered({
+      message,
+      run: () => {
+        try {
+          setOffered(null);
+          run();
+        } catch (error) {
+          // Someone closed the group meanwhile, for example.
+          setOffered({ message: error instanceof Error ? error.message : "This can no longer be undone." });
+        }
+      },
+    });
     undoTimer.current = window.setTimeout(() => setOffered(null), 8_000);
   }, []);
   const currentState = useCallback(() => stateRef.current, []);

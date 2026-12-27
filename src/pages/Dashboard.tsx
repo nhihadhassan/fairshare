@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import { useStore } from "../store";
 import { balancesWith, buildLedger, buildLedgersByCurrency, netBalances } from "../utils/balances";
@@ -11,9 +11,12 @@ import { SettleUpModal, type SettlementPrefill } from "../components/SettleUpMod
 import { GroupModal } from "../components/GroupModal";
 import { periodMeta } from "../reconciliation";
 
+const ImportModal = lazy(() => import("../components/ImportModal").then((module) => ({ default: module.ImportModal })));
+
 export function Dashboard() {
   const { state, peopleById, currentPersonId, session } = useStore();
   const [addingGroup, setAddingGroup] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const [settling, setSettling] = useState<SettlementPrefill | null>(null);
 
@@ -75,6 +78,7 @@ export function Dashboard() {
           <h2 id="first-steps-title">Start with a trip or a group</h2>
           <p>Name it, add the people you share costs with, and then add the first cost. They don’t need an account for you to begin.</p>
           <button className="btn btn-primary" type="button" onClick={() => setAddingGroup(true)}>Create a group</button>
+          <button className="btn btn-secondary" type="button" onClick={() => setImporting(true)}>Bring in from Splitwise</button>
         </section>
       )}
 
@@ -259,6 +263,7 @@ export function Dashboard() {
           )}
         </section>}
       </div>
+      {importing && <Suspense fallback={null}><ImportModal onClose={() => setImporting(false)} /></Suspense>}
       {addingGroup && <GroupModal onClose={() => setAddingGroup(false)} />}
       {settling && <SettleUpModal prefill={settling.toId ? settling : undefined} onClose={closeSettlement} />}
     </main>

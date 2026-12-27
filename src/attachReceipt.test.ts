@@ -89,6 +89,24 @@ describe("a photo that arrives after its cost", () => {
     expect(envelope().receiptUsageBytes).toBe(0);
   });
 
+  it("stays with a deleted cost until it can no longer be put back", async () => {
+    await run(OWNER, attach(photo("photo-0001")));
+    const path = "private/receipts/account-owner/photo-0001";
+    await run(OWNER, { type: "deleteExpense", expenseId: cost.id }, { basedOnChangeId: stored()!.lastChangeId });
+    expect([stored(), fake.memory.files.has(path), envelope().receiptUsageBytes]).toEqual([undefined, true, 100]);
+    await run(SAM, { type: "restoreRemoved", id: cost.id });
+    expect(stored()?.receipt?.id).toBe("photo-0001");
+
+    await run(OWNER, { type: "deleteExpense", expenseId: cost.id }, { basedOnChangeId: stored()!.lastChangeId });
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 31 * 86_400_000 });
+    try {
+      await run(OWNER, { type: "addPerson", person: { id: "person-new", name: "New", color: "#123456" } });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect([envelope().state.removed, fake.memory.files.has(path), envelope().receiptUsageBytes]).toEqual([[], false, 0]);
+  });
+
   it("asks when someone else's photo is already there", async () => {
     await run(SAM, attach(photo("photo-0001", SAM)));
     await expect(run(OWNER, attach(photo("photo-0002")))).rejects.toMatchObject({ status: 409, code: "clash" });

@@ -17,14 +17,17 @@ create table if not exists fairshare.settings (
 alter table fairshare.settings add column if not exists early_emails text[] not null default '{}';
 insert into fairshare.settings default values on conflict do nothing;
 
--- One private ledger each. `json` keeps it exactly as it was written.
+-- One private ledger each, as gzipped JSON in base64: about a seventh of the size,
+-- so opening the app uses little of what a free database may send in a month.
 -- The ledger from before there were spaces is the one called "first".
 create table if not exists fairshare.spaces (
   id text primary key check (id = 'first' or id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'),
   name text not null check (char_length(name) between 1 and 60),
   created_at timestamptz not null default now(),
   revision integer not null,
-  envelope json not null,
+  packed text not null,
+  -- Before packing. The limit below goes by this.
+  ledger_bytes integer not null,
   history_bytes bigint not null default 0,
   max_ledger_bytes integer not null default 2000000,
   max_history_bytes bigint not null default 10000000,
@@ -105,7 +108,7 @@ create or replace trigger keep_all_history before truncate on fairshare.changes
 -- change together or not at all, and nobody is exempt from the limits.
 -- False when someone else saved first. `previous` is null for a new space.
 create or replace function fairshare.save(
-  space text, previous integer, next integer, ledger json, links json, photo_bytes bigint,
+  space text, previous integer, next integer, ledger text, ledger_size integer, links json, photo_bytes bigint,
   change text, change_kind text, person text, change_time bigint, change_detail json, space_name text default null,
   -- For someone joining: the fingerprint of the invitation they accepted.
   invitation text default null,
@@ -114,13 +117,12 @@ create or replace function fairshare.save(
 ) returns boolean language plpgsql set search_path = '' as $$
 declare
   was fairshare.spaces;
-  size integer := octet_length(ledger::text);
   added integer := octet_length(change_detail::text);
   newcomers boolean;
   allowed fairshare.settings;
 begin
   if previous is null then
-    insert into fairshare.spaces (id, name, revision, envelope) values (space, space_name, next, ledger) on conflict do nothing;
+    insert into fairshare.spaces (id, name, revision, packed, ledger_bytes) values (space, space_name, next, ledger, ledger_size) on conflict do nothing;
     if not found then return false; end if;
     if space = 'first' then
       update fairshare.spaces set max_ledger_bytes = 4000000, max_history_bytes = 50000000, max_photo_bytes = 512000000, max_saves_day = 1000, max_saves_month = 10000 where id = space;
@@ -129,14 +131,14 @@ begin
   else
     select * into was from fairshare.spaces where id = space and revision = previous for update;
     if not found then return false; end if;
-    if size > was.max_ledger_bytes and size > octet_length(was.envelope::text) then
+    if ledger_size > was.max_ledger_bytes and ledger_size > was.ledger_bytes then
       raise exception 'This ledger is full, so nothing more can be added. Remove something first.' using errcode = 'FS413';
     end if;
     if (select count(*) >= was.max_saves_day from fairshare.changes c where c.space_id = space and c.at > now() - interval '1 day')
       or (select count(*) >= was.max_saves_month from fairshare.changes c where c.space_id = space and c.at > now() - interval '30 days') then
       raise exception 'A lot was saved here in a short time, so this will be sent later. It is safe on this device.' using errcode = 'FS503';
     end if;
-    update fairshare.spaces s set revision = next, envelope = ledger where s.id = space;
+    update fairshare.spaces s set revision = next, packed = ledger, ledger_bytes = ledger_size where s.id = space;
   end if;
   if invitation is not null then
     delete from fairshare.invitations i where i.space_id = space and i.fingerprint = invitation and i.expires_at > now();
@@ -144,7 +146,7 @@ begin
       raise exception 'This invitation was used or cancelled, or it has expired. Ask for a new one.' using errcode = 'FS409';
     end if;
   end if;
-  if previous is null and size > was.max_ledger_bytes then
+  if previous is null and ledger_size > was.max_ledger_bytes then
     raise exception 'This ledger is too large.' using errcode = 'FS413';
   end if;
   if was.history_bytes + added > was.max_history_bytes then

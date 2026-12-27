@@ -1,8 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { cashPots } from "../cashPot";
+import { usualSplitProblem } from "../domain";
 import { MAX_PICKS, sharesFromPicks } from "../picks";
-import type { Expense, ExpenseSplit, FxSnapshot, PaidWith, ReceiptAttachment, ReceiptPick, SplitMethod } from "../types";
+import { REPEAT_LABEL } from "../repeats";
+import type { Expense, ExpenseSplit, FxSnapshot, PaidWith, ReceiptAttachment, ReceiptPick, RepeatEvery, SplitMethod, UsualSplit } from "../types";
 import { useAppShell } from "../appShell";
 import { POSTCARD } from "../design/look";
 import { askGoogle, mayAskGoogle } from "../assist";
@@ -60,6 +62,8 @@ export interface ExpenseStart {
   currency?: string;
 }
 
+const typedParts = (split: UsualSplit) => Object.fromEntries(split.parts.map((part) => [part.personId, String(part.value)]));
+
 /** null when the result is too large to hold as cents. */
 function toHome(amount: number, fx: FxSnapshot): number | null {
   try {
@@ -70,7 +74,7 @@ function toHome(amount: number, fx: FxSnapshot): number | null {
 }
 
 export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: AddExpenseModalProps) {
-  const { state, saveExpense, peopleById, currentPersonId, getToken, session, photos } = useStore();
+  const { state, dispatch, saveExpense, peopleById, currentPersonId, getToken, session, photos } = useStore();
   const { opensOffline } = useAppShell();
   const navigate = useNavigate();
   const fieldId = useId();
@@ -101,6 +105,8 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   const [couvertText, setCouvertText] = useState("");
   const [paidWith, setPaidWith] = useState<PaidWith | undefined>(expense?.paidWith);
   const [fiscalUrl, setFiscalUrl] = useState(expense?.fiscalUrl);
+  const [every, setEvery] = useState<RepeatEvery | "">(expense?.repeat?.every ?? "");
+  const [until, setUntil] = useState(expense?.repeat?.until ?? "");
   const [category, setCategory] = useState<SelectableExpenseCategory>(
     () => start?.category ?? normalizeExpenseCategory(expense?.category ?? "other", expense?.description),
   );
@@ -178,8 +184,16 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
     return !members || members.includes(currentPersonId) ? currentPersonId : members[0] ?? "";
   }
 
+  /** What the group agreed on, when it covers exactly these people. */
+  function usualFor(people: Set<string>, groupId: string): UsualSplit | undefined {
+    const usual = state.groups.find((g) => g.id === groupId)?.usualSplit;
+    return usual && usual.parts.length === people.size && usual.parts.every((part) => people.has(part.personId)) ? usual : undefined;
+  }
+
   /** The last cost's percentages or shares only make sense for the same people, all paying something. */
   function startingMethod(people: Set<string>, groupId: string): SplitMethod {
+    const usual = usualFor(people, groupId);
+    if (usual) return usual.method;
     const same = splitTemplate && splitTemplate.groupId === (groupId || null) && splitTemplate.splits.length === people.size
       && splitTemplate.splits.every((split) => people.has(split.personId) && split.owes > 0);
     return same ? splitTemplate.splitMethod : "equally";
@@ -187,6 +201,12 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
 
   function choosePeople(people: Set<string>, groupId = selectedGroupId) {
     setParticipants(people);
+    startSplit(people, groupId);
+  }
+
+  function startSplit(people: Set<string>, groupId: string) {
+    const usual = usualFor(people, groupId);
+    if (usual) (usual.method === "percentage" ? setPercent : setShares)(typedParts(usual));
     setMethod(startingMethod(people, groupId));
   }
 
@@ -249,6 +269,8 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   }
 
   function initFromExpense(forMethod: SplitMethod): Record<string, string> {
+    const usual = expense ? undefined : usualFor(defaultPeople(initialGroupId), initialGroupId);
+    if (usual?.method === forMethod) return typedParts(usual);
     const result: Record<string, string> = {};
     if (splitTemplate && (splitTemplate.splitMethod === forMethod || (splitTemplate.splitMethod === "adjustment" && forMethod === "exact"))) {
       const abroad = isForeign(splitTemplate) && hasOriginalSplits(splitTemplate);
@@ -418,6 +440,16 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
       )
     : undefined;
 
+  const usual = group?.usualSplit;
+  /** The split on screen, when it could be the group's usual one and isn't already. */
+  const typedSplit = ((): UsualSplit | null => {
+    if (picks || (method !== "percentage" && method !== "shares") || activeIds.length < 2) return null;
+    const split: UsualSplit = { method, parts: activeIds.map((personId) => ({ personId, value: method === "percentage" ? parsePercent(percent[personId] ?? "0") : Number(shares[personId] ?? "1") })) };
+    if (!group || usualSplitProblem(split, group)) return null;
+    const same = usual?.method === method && usual.parts.length === split.parts.length && split.parts.every((part) => usual.parts.some((other) => other.personId === part.personId && other.value === part.value));
+    return same ? null : split;
+  })();
+
   function toggleParticipant(id: string) {
     setParticipants((prev) => {
       const next = new Set(prev);
@@ -442,6 +474,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
     const nextGroup = state.groups.find((g) => g.id === nextGroupId);
     if (nextGroup) {
       setParticipants(new Set(nextGroup.memberIds));
+      if (!expense) startSplit(new Set(nextGroup.memberIds), nextGroupId);
       if (payerId && !nextGroup.memberIds.includes(payerId)) {
         setPayerId(nextGroup.memberIds.includes(currentPersonId) ? currentPersonId : nextGroup.memberIds[0] ?? "");
       }
@@ -622,6 +655,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
         category,
         paidWith,
         fiscalUrl,
+        repeat: every && !foreign ? { every, through: expense?.repeat?.through ?? date, ...(until && { until }) } : undefined,
         date,
         groupId: selectedGroupId || null,
         homeCurrency: home,
@@ -882,13 +916,12 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
                 key={p.id}
                 type="button"
                 className={`chip ${participants.has(p.id) ? "on" : ""}`}
-                aria-label={isPayer ? `${label}, payer and participant` : label}
                 aria-pressed={participants.has(p.id)}
                 disabled={isPayer}
                 title={isPayer ? "The payer must be included in the split." : undefined}
                 onClick={() => toggleParticipant(p.id)}
               >
-                <Avatar person={p} size={18} /> {label}
+                <Avatar person={p} size={18} /> {label}{isPayer && <span className="sr-only">, payer and participant</span>}
               </button>
             );
           })}
@@ -940,6 +973,25 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
         <label htmlFor={`${fieldId}-date`}>Date</label>
         <DatePicker id={`${fieldId}-date`} value={date} onChange={setDate} />
       </div>
+
+      {!foreign && (
+        <div className="field-pair">
+          <div className="field">
+            <label htmlFor={`${fieldId}-repeat`}>Repeats</label>
+            <select id={`${fieldId}-repeat`} value={every} onChange={(event) => setEvery(event.target.value as RepeatEvery | "")}>
+              <option value="">Never</option>
+              {Object.entries(REPEAT_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            {every && <small className="field-help">Added by itself on the day, the next time anyone opens FairShare.</small>}
+          </div>
+          {every && (
+            <div className="field">
+              <label htmlFor={`${fieldId}-until`}>Last day (optional)</label>
+              <DatePicker id={`${fieldId}-until`} value={until} onChange={setUntil} min={date} placeholder="Keeps going" dialogLabel="Choose the last day" clearable inline />
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="field category-field">
         <span className="field-label" id={`${fieldId}-category`}>Category</span>
@@ -1081,6 +1133,13 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
           </div>
         )}
       </div>
+      {group && group.status !== "closed" && (usual || typedSplit) && (
+        <div className="usual-split">
+          <span>{usual && !typedSplit ? `This is the usual split in ${group.name}.` : usual ? `${group.name} has a different usual split.` : `Do you always split this way in ${group.name}?`}</span>
+          {typedSplit && <button type="button" className="btn btn-secondary" onClick={() => dispatch({ type: "setUsualSplit", groupId: group.id, split: typedSplit })}>Make it the usual split</button>}
+          {usual && <button type="button" className="btn btn-secondary" onClick={() => dispatch({ type: "setUsualSplit", groupId: group.id })}>Forget the usual split</button>}
+        </div>
+      )}
 
       <div className="field">
         <label htmlFor={`${fieldId}-notes`}>Notes (optional)</label>

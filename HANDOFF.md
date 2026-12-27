@@ -45,6 +45,15 @@ The source tree contains synthetic fixtures only. Real production state must ent
 - Asking to send a photo that already arrived answers `{ stored: true }`, which counts as success.
 - The files in `public/tesseract` are copies from the installed packages, and `receiptReader.test.ts` fails when they differ. After updating `tesseract.js`, copy `worker.min.js`, the two `-lstm.wasm.js` cores and the `4.0.0_best_int` language files again, and change `READER_VERSION`.
 
+## Costs: finding, repeating, putting back
+
+- Deleting a cost or payment moves it to `state.removed` for 30 days (100 at most). Any later change drops what is too old. Its photo stays until it can't be put back. Members see only the removed items they could see before. A full ledger drops `removed` before it refuses a change.
+- A repeating cost carries `repeat`. The server has no timer: the next phone that opens the ledger sends `makeRepeats`, and copies have the ID `<source>~<date>`, so many phones asking adds each one once. Nothing is added for days before the repeat was set. Foreign-currency costs can't repeat, because each would need its own rate.
+- `group.usualSplit` starts a new cost only when it covers exactly the people chosen.
+- `src/splitwise.ts` reads a Splitwise CSV on the device. Balances match to the cent. Who paid is a guess when several people did, because the file doesn't say. One group holds one currency. It is sent in parts of 200, and each line has a fixed ID, so sending twice adds nothing.
+- On screens from 1121px, costs are a table with the chosen cost beside it. Smaller screens keep the list.
+- A view-only link without an account was left out on purpose: it would open a ledger to whoever holds the link.
+
 ## Latest bug sweep (2026-08-23)
 
 - Trip closure now checks the same simplified or raw repayment model shown in the group UI, includes recorded payments, and explicitly confirms when unfinished reconciliation will be locked.
@@ -109,6 +118,8 @@ With the database on, each group of people can have a ledger of its own, called 
 - `fairshare.delete_space` is the only way history goes. `deleteSpace` then clears photos, backups and chat, and retries what it could not clear the next time a space is deleted.
 - Later spaces have daily backups and no reading with Google, which the person running the app pays for.
 - `TEST_DATABASE_URL=postgres://… npx vitest run src/spaces.test.ts` tests on a real Postgres on your own machine. It erases that database's `fairshare` schema.
+
+The ledger is stored compressed (`spaces.packed`, gzip in base64), with its real size in `ledger_bytes`. The largest ledger measured was about 0.83 MB and becomes about 0.12 MB, so the shared 5 GB a month covers roughly 40,000 full reads instead of 6,000.
 
 ### The move
 

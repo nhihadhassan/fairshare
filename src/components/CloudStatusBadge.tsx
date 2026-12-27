@@ -18,7 +18,7 @@ const STATUS_COPY: Record<CloudStatus, { label: string; detail: string }> = {
   },
   offline: {
     label: "Offline",
-    detail: "You’re viewing the saved ledger. Changes sync when you reconnect.",
+    detail: "Everything here is saved on this device. Changes are sent when you’re back online.",
   },
   connecting: {
     label: "Connecting…",
@@ -26,11 +26,11 @@ const STATUS_COPY: Record<CloudStatus, { label: string; detail: string }> = {
   },
   saving: {
     label: "Saving…",
-    detail: "Saving your latest changes online.",
+    detail: "Saved on this device. Sending it to your account now.",
   },
   synced: {
     label: "Synced",
-    detail: "Your ledger is successfully synced to the cloud.",
+    detail: "Saved on this device and in your account, so your other devices have it too.",
   },
   error: {
     label: "Sync paused",
@@ -157,10 +157,10 @@ export function CloudStatusBadge() {
   const [open, setOpen] = useState(false);
   const copy = STATUS_COPY[cloud.status];
   let detail = copy.detail;
-  if (cloud.status === "saving" && cloud.queuedCount > 0) detail = `Saving ${changesText(cloud.queuedCount)} online.`;
+  if (cloud.status === "saving" && cloud.queuedCount > 0) detail = `Saved on this device. Sending ${changesText(cloud.queuedCount)} to your account.`;
   else if (cloud.status === "saving" && photos.waiting.length) detail = photos.waiting.length === 1 ? "Your changes are saved. Sending 1 photo." : `Your changes are saved. Sending ${photos.waiting.length} photos.`;
   if (cloud.status === "conflict" && !cloud.parked.length) detail = "Your changes are saved, but a photo needs a decision.";
-  if (cloud.status === "offline" && cloud.pendingCount > 0) detail = `${changesText(cloud.pendingCount)} waiting to sync when you reconnect.`;
+  if (cloud.status === "offline" && cloud.pendingCount > 0) detail = `${changesText(cloud.pendingCount)} saved on this device, and sent when you’re back online.`;
 
   return (
     <>

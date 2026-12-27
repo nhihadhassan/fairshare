@@ -58,6 +58,25 @@ export interface DailyBudget {
   amounts: { category: ExpenseCategory; amountMinor: number }[];
 }
 
+/** How a group shares costs unless someone says otherwise. */
+export interface UsualSplit {
+  method: "percentage" | "shares";
+  parts: Array<{ personId: string; value: number }>;
+}
+
+export type RepeatEvery = "week" | "2weeks" | "month" | "year";
+
+export interface Repeat {
+  every: RepeatEvery;
+  /** Everything up to this date has been added. Set when the change is applied. */
+  through: string;
+  /** The last day it may be added. */
+  until?: string;
+}
+
+/** Something deleted lately, kept so it can be put back. Holds one of the two. */
+export interface RemovedItem { expense?: Expense; settlement?: Settlement; by: string; at: number }
+
 export interface Group {
   id: string;
   name: string;
@@ -76,6 +95,7 @@ export interface Group {
   icon?: DestinationMotif;
   /** The least one person should plan on for a day. An empty list means it was cleared. */
   dailyBudget?: DailyBudget;
+  usualSplit?: UsualSplit;
   /** Id of the last change applied to this item. Written when the change is applied. */
   lastChangeId?: string;
 }
@@ -197,6 +217,9 @@ export interface Expense {
   fiscalUrl?: string;
   /** The stay or place this cost was made from. */
   tripItemId?: string;
+  repeat?: Repeat;
+  /** The cost this one was made from, by itself. */
+  repeatOf?: string;
   /** Id of the last change applied to this item. Written when the change is applied. */
   lastChangeId?: string;
 }
@@ -478,6 +501,8 @@ export interface AppState {
   settlements: Settlement[];
   /** Absent until a group saves its first stay, place or task. */
   tripItems?: TripItem[];
+  /** Costs and payments deleted in the last 30 days. */
+  removed?: RemovedItem[];
   reconciliation: ReconciliationState;
   dataMigrations: string[];
   financialActivity?: FinancialActivityEvent[];
@@ -543,6 +568,13 @@ export type FinancialMutation =
   | { type: "attachReceipt"; expenseId: string; receipt: ReceiptAttachment; replaces?: string }
   | { type: "updateLinkedExpense"; expense: Expense; reconciliation: ReconciliationState }
   | { type: "deleteExpense"; expenseId: string }
+  /** Puts back a cost or payment that was deleted lately. */
+  | { type: "restoreRemoved"; id: string }
+  /** Adds what a repeating cost is due. Any phone may ask, and asking twice adds nothing. */
+  | { type: "makeRepeats"; expenseId: string; upTo: string }
+  /** Many at once, from another app. Ones that are already there are skipped. */
+  | { type: "addCosts"; groupId: string; expenses: Expense[]; settlements: Settlement[] }
+  | { type: "setUsualSplit"; groupId: string; split?: UsualSplit }
   /** Says what the sender had, never anyone else. Items that are gone are skipped. */
   | { type: "pickItems"; expenseId: string; picks: Array<{ id: string; on: boolean }> }
   | { type: "addSettlement"; settlement: Settlement }

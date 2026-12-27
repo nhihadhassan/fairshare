@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
+import { nextTurn, REPEAT_LABEL } from "../repeats";
 import type { Expense, Settlement, PaidWith } from "../types";
 import { photoBlob } from "../photos";
+import { REMOVED_FOR_DAYS } from "../domain";
 import { useStore } from "../store";
 import { isFiscalLink } from "../fiscalReceipt";
 import { ItemPicker } from "./ItemPicker";
@@ -8,7 +10,7 @@ import { formatMoney, splitEqually } from "../utils/money";
 import {
   expenseCurrency, formatRate, hasOriginalSplits, isForeign, normalizedCurrency, rateSource, settlementCurrency, splitsFromOriginals,
 } from "../utils/currency";
-import { monthDay, monthLabel } from "../utils/dates";
+import { dayLabel, monthDay, monthLabel } from "../utils/dates";
 import { CATEGORY_META } from "../utils/categories";
 import { Avatar } from "./Avatar";
 import { DeferredAddExpenseModal, preloadAddExpenseModal } from "./DeferredAddExpenseModal";
@@ -41,58 +43,9 @@ export function ExpenseList({
   /** Id of the cost to show opened. */
   openFirst?: string | null;
 }) {
-  const { state, dispatch, peopleById, currentPersonId, getToken, photos, offerUndo, currentState } = useStore();
+  const { state, peopleById, currentPersonId } = useStore();
+  const { deletePayment, dialog } = useDeletePayment();
   const [openId, setOpenId] = useState<string | null>(openFirst);
-  const [editing, setEditing] = useState<Expense | null>(null);
-  const [deleting, setDeleting] = useState<Expense | null>(null);
-  const [deletingSettlement, setDeletingSettlement] = useState<Settlement | null>(null);
-  const [receiptError, setReceiptError] = useState<string | null>(null);
-
-  function openPhoto(photo: Blob) {
-    const url = URL.createObjectURL(photo);
-    window.open(url, "_blank", "noopener,noreferrer");
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  }
-
-  async function openReceipt(expense: Expense) {
-    if (!expense.receipt || !getToken) return;
-    try {
-      const response = await fetch(`/api/receipts/${encodeURIComponent(expense.receipt.id)}`, {
-        headers: await authorizedHeaders(getToken),
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error("Receipt could not be opened.");
-      openPhoto(await response.blob());
-      setReceiptError(null);
-    } catch (error) {
-      setReceiptError(!navigator.onLine ? "Connect to the internet to see this photo." : error instanceof Error ? error.message : "Receipt could not be opened.");
-    }
-  }
-
-  function applyQuickSplit(expense: Expense, personId?: string) {
-    // A cost entered abroad is split in its own currency first, then the home cents follow.
-    const originalTotal = isForeign(expense) && hasOriginalSplits(expense) ? expense.originalAmountMinor : undefined;
-    const total = originalTotal ?? expense.amount;
-    const equalShares = personId ? null : splitEqually(total, expense.splits.length);
-    const owes = expense.splits.map((split, index) => personId
-      ? split.personId === personId ? total : 0
-      : equalShares?.[index] ?? 0);
-    dispatch({
-      type: "updateExpense",
-      expense: {
-        ...expense,
-        picks: undefined,
-        splitMethod: personId ? "percentage" : "equally",
-        splits: originalTotal
-          ? splitsFromOriginals(expense.amount, expense.splits.map((split, index) => ({ ...split, owesOriginal: owes[index] })))
-          : expense.splits.map((split, index) => ({ ...split, owes: owes[index] })),
-      },
-    });
-    // Built on this change only: if someone edits it meanwhile, undoing asks first.
-    const lastChangeId = currentState().expenses.find((item) => item.id === expense.id)?.lastChangeId;
-    offerUndo(`Changed the split of ${expense.description}`, () => dispatch({ type: "updateExpense", expense: { ...expense, lastChangeId } }));
-  }
-
   const items = useMemo(() => {
     const feed: FeedItem[] = [
       ...expenses.map((e) => ({
@@ -154,7 +107,7 @@ export function ExpenseList({
                   type="button"
                   aria-label={`Delete payment from ${from?.id === currentPersonId ? "you" : from?.name ?? "member"} to ${to?.id === currentPersonId ? "you" : to?.name ?? "member"}`}
                   title="Delete payment"
-                  onClick={() => setDeletingSettlement(s)}
+                  onClick={() => deletePayment(s)}
                 >
                   ×
                 </button>}
@@ -169,7 +122,6 @@ export function ExpenseList({
         // Set when the cost was entered in another currency; every figure then shows both.
         const abroad = isForeign({ originalCurrency: e.originalCurrency, homeCurrency: currency }) && e.originalAmountMinor
           ? normalizedCurrency(e.originalCurrency) : null;
-        const alongside = (minor: number | undefined) => (abroad && minor != null ? ` (${formatMoney(minor, abroad)})` : "");
         const payers = e.splits.filter((s) => s.paid > 0);
         const payerName = (personId: string) => personId === currentPersonId ? "You" : peopleById.get(personId)?.name ?? "A member";
         const mySplit = e.splits.find((s) => s.personId === currentPersonId);
@@ -178,15 +130,8 @@ export function ExpenseList({
         const groupName = e.groupId
           ? state.groups.find((g) => g.id === e.groupId)?.name
           : undefined;
-        const expenseReadOnly = readOnly || Boolean(e.groupId && state.groups.find((group) => group.id === e.groupId)?.status === "closed");
         const isOpen = openId === e.id;
         const notePreview = e.notes?.replace(/^Imported from Wanderlog:\s*/i, "") ?? "No note";
-        const share = (split: Expense["splits"][number]) => (abroad ? split.owesOriginal : undefined) ?? split.owes;
-        const fullSplitId = e.splits.find(
-          (split) =>
-            share(split) > 0 &&
-            e.splits.every((candidate) => candidate.personId === split.personId || share(candidate) === 0),
-        )?.personId;
 
         return (
           <div key={e.id}>
@@ -251,131 +196,210 @@ export function ExpenseList({
               </div>
             </div>
             {isOpen && (
-              <div className="expense-detail" id={`expense-detail-${e.id}`}>
-                <div>
-                  {payers.map(({ personId, paid, paidOriginal }, index) => (
-                    <span key={personId}>
-                      {index > 0 && " · "}<strong>{payerName(personId)}</strong> paid {formatMoney(paid, currency)}{alongside(paidOriginal)}
-                    </span>
-                  ))}
-                  {e.notes && <span className="detail-note">, “{e.notes}”</span>}
-                </div>
-                {abroad && (
-                  <p className="fx-note">
-                    Entered as {formatMoney(e.originalAmountMinor!, abroad)}
-                    {e.fx && e.fx.source !== "identity" && ` · ${formatRate(e.fx.rate, abroad, currency)} · ${rateSource(e.fx)}`}
-                  </p>
-                )}
-                {e.receipt && (
-                  <button className="receipt-link" type="button" onClick={() => void openReceipt(e)}>
-                    View private receipt <span>{Math.ceil(e.receipt.sizeBytes / 1024)} KB</span>
-                  </button>
-                )}
-                {photos.waiting.filter((photo) => photo.expenseId === e.id && photo.id !== e.receipt?.id).map((photo) => (
-                  <button key={photo.id} className="receipt-link" type="button" onClick={() => openPhoto(photoBlob(photo))}>
-                    View receipt photo <span>Not sent yet</span>
-                  </button>
-                ))}
-                {receiptError && <p className="form-error" role="status">{receiptError}</p>}
-                {e.paidWith && <p className="fx-note">Paid with {PAID_WITH[e.paidWith]}</p>}
-                {isFiscalLink(e.fiscalUrl) && <a className="receipt-link" href={e.fiscalUrl} target="_blank" rel="noopener noreferrer">Open the official receipt <span>gov.br</span></a>}
-                {e.picks && <ItemPicker expense={e} readOnly={expenseReadOnly} />}
-                <ul className="breakdown">
-                  {e.splits.map((s) => {
-                    const person = peopleById.get(s.personId);
-                    return (
-                      <li key={s.personId}>
-                        <Avatar person={person} size={20} />
-                        {person?.id === currentPersonId ? "You owe" : `${person?.name} owes`}{" "}
-                        {formatMoney(s.owes, currency)}{alongside(s.owesOriginal)}
-                      </li>
-                    );
-                  })}
-                </ul>
-                {!expenseReadOnly && e.groupId && e.splits.length >= 2 && (
-                  <div className="inline-quick-split">
-                    <span className="field-label" id={`quick-split-${e.id}`}>Quick split</span>
-                    <div className="quick-action-row" role="group" aria-labelledby={`quick-split-${e.id}`}>
-                      <button
-                        type="button"
-                        className={`chip quick-action ${e.splitMethod === "equally" ? "on" : ""}`}
-                        aria-pressed={e.splitMethod === "equally"}
-                        onClick={() => applyQuickSplit(e)}
-                      >
-                        {e.splits.length === 2 ? "50/50" : "Split evenly"}
-                      </button>
-                      {e.splits.map((split) => {
-                        const person = peopleById.get(split.personId);
-                        const name = split.personId === currentPersonId ? "you" : person?.name ?? "member";
-                        return (
-                          <button
-                            key={split.personId}
-                            type="button"
-                            className={`chip quick-action ${fullSplitId === split.personId ? "on" : ""}`}
-                            aria-pressed={fullSplitId === split.personId}
-                            onClick={() => applyQuickSplit(e, split.personId)}
-                          >
-                            <Avatar person={person} size={18} /> 100% {name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-                {!expenseReadOnly && <div className="actions">
-                  <button
-                    className="btn btn-secondary"
-                    type="button"
-                    onPointerEnter={preloadAddExpenseModal}
-                    onFocus={preloadAddExpenseModal}
-                    onPointerDown={preloadAddExpenseModal}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      setEditing(e);
-                    }}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    className="btn-link-danger"
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      setDeleting(e);
-                    }}
-                  >
-                    Delete expense
-                  </button>
-                </div>}
-                {e.groupId && <SocialThread groupId={e.groupId} scope="expense" scopeId={e.id} readOnly={expenseReadOnly} />}
-              </div>
+              <ExpenseDetail expense={e} readOnly={readOnly} />
             )}
           </div>
         );
       })}
+      {dialog}
+    </div>
+  );
+}
+
+/** Asks first, then deletes, with a way back for a moment and under Recently deleted after that. */
+export function useDeletePayment() {
+  const { state, dispatch, offerUndo } = useStore();
+  const [deleting, setDeleting] = useState<Settlement | null>(null);
+  const dialog = deleting && (
+    <ConfirmDialog
+      title="Delete payment?"
+      description={`Delete the ${formatMoney(deleting.amount, settlementCurrency(state, deleting))} payment? You can put it back for ${REMOVED_FOR_DAYS} days.`}
+      confirmLabel="Delete payment"
+      tone="danger"
+      onCancel={() => setDeleting(null)}
+      onConfirm={() => {
+        dispatch({ type: "deleteSettlement", settlementId: deleting.id });
+        setDeleting(null);
+        offerUndo("Deleted a payment", () => dispatch({ type: "restoreRemoved", id: deleting.id }));
+      }}
+    />
+  );
+  return { deletePayment: setDeleting, dialog };
+}
+
+/** Everything about one cost: who paid, who owes, its receipt, and what can be done with it. */
+export function ExpenseDetail({ expense: e, readOnly = false }: { expense: Expense; readOnly?: boolean }) {
+  const { state, dispatch, peopleById, currentPersonId, getToken, photos, offerUndo, currentState } = useStore();
+  const [editing, setEditing] = useState<Expense | null>(null);
+  const [deleting, setDeleting] = useState<Expense | null>(null);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+
+  function openPhoto(photo: Blob) {
+    const url = URL.createObjectURL(photo);
+    window.open(url, "_blank", "noopener,noreferrer");
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  async function openReceipt(expense: Expense) {
+    if (!expense.receipt || !getToken) return;
+    try {
+      const response = await fetch(`/api/receipts/${encodeURIComponent(expense.receipt.id)}`, {
+        headers: await authorizedHeaders(getToken),
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Receipt could not be opened.");
+      openPhoto(await response.blob());
+      setReceiptError(null);
+    } catch (error) {
+      setReceiptError(!navigator.onLine ? "Connect to the internet to see this photo." : error instanceof Error ? error.message : "Receipt could not be opened.");
+    }
+  }
+
+  function applyQuickSplit(expense: Expense, personId?: string) {
+    // A cost entered abroad is split in its own currency first, then the home cents follow.
+    const originalTotal = isForeign(expense) && hasOriginalSplits(expense) ? expense.originalAmountMinor : undefined;
+    const total = originalTotal ?? expense.amount;
+    const equalShares = personId ? null : splitEqually(total, expense.splits.length);
+    const owes = expense.splits.map((split, index) => personId
+      ? split.personId === personId ? total : 0
+      : equalShares?.[index] ?? 0);
+    dispatch({
+      type: "updateExpense",
+      expense: {
+        ...expense,
+        picks: undefined,
+        splitMethod: personId ? "percentage" : "equally",
+        splits: originalTotal
+          ? splitsFromOriginals(expense.amount, expense.splits.map((split, index) => ({ ...split, owesOriginal: owes[index] })))
+          : expense.splits.map((split, index) => ({ ...split, owes: owes[index] })),
+      },
+    });
+    // Built on this change only: if someone edits it meanwhile, undoing asks first.
+    const lastChangeId = currentState().expenses.find((item) => item.id === expense.id)?.lastChangeId;
+    offerUndo(`Changed the split of ${expense.description}`, () => dispatch({ type: "updateExpense", expense: { ...expense, lastChangeId } }));
+  }
+
+  const expenseReadOnly = readOnly || Boolean(e.groupId && state.groups.find((group) => group.id === e.groupId)?.status === "closed");
+  const currency = expenseCurrency(state, e);
+  const abroad = isForeign({ originalCurrency: e.originalCurrency, homeCurrency: currency }) && e.originalAmountMinor ? normalizedCurrency(e.originalCurrency) : null;
+  const alongside = (minor: number | undefined) => (abroad && minor != null ? ` (${formatMoney(minor, abroad)})` : "");
+  const payers = e.splits.filter((split) => split.paid > 0);
+  const payerName = (personId: string) => personId === currentPersonId ? "You" : peopleById.get(personId)?.name ?? "A member";
+  const share = (split: Expense["splits"][number]) => (abroad ? split.owesOriginal : undefined) ?? split.owes;
+  const fullSplitId = e.splits.find((split) => share(split) > 0 && e.splits.every((candidate) => candidate.personId === split.personId || share(candidate) === 0))?.personId;
+  const next = nextTurn(e);
+
+  return (
+    <div className="expense-detail" id={`expense-detail-${e.id}`}>
+      <div>
+        {payers.map(({ personId, paid, paidOriginal }, index) => (
+          <span key={personId}>
+            {index > 0 && " · "}<strong>{payerName(personId)}</strong> paid {formatMoney(paid, currency)}{alongside(paidOriginal)}
+          </span>
+        ))}
+        {e.notes && <span className="detail-note">, “{e.notes}”</span>}
+      </div>
+      {abroad && (
+        <p className="fx-note">
+          Entered as {formatMoney(e.originalAmountMinor!, abroad)}
+          {e.fx && e.fx.source !== "identity" && ` · ${formatRate(e.fx.rate, abroad, currency)} · ${rateSource(e.fx)}`}
+        </p>
+      )}
+      {e.receipt && (
+        <button className="receipt-link" type="button" onClick={() => void openReceipt(e)}>
+          View private receipt <span>{Math.ceil(e.receipt.sizeBytes / 1024)} KB</span>
+        </button>
+      )}
+      {photos.waiting.filter((photo) => photo.expenseId === e.id && photo.id !== e.receipt?.id).map((photo) => (
+        <button key={photo.id} className="receipt-link" type="button" onClick={() => openPhoto(photoBlob(photo))}>
+          View receipt photo <span>Not sent yet</span>
+        </button>
+      ))}
+      {receiptError && <p className="form-error" role="status">{receiptError}</p>}
+      {e.repeat && <p className="fx-note">{REPEAT_LABEL[e.repeat.every]}. {next ? `Next on ${dayLabel(next)}.` : "It has stopped."}</p>}
+      {e.repeatOf && <p className="fx-note">Added by itself, because this cost repeats.</p>}
+      {e.paidWith && <p className="fx-note">Paid with {PAID_WITH[e.paidWith]}</p>}
+      {isFiscalLink(e.fiscalUrl) && <a className="receipt-link" href={e.fiscalUrl} target="_blank" rel="noopener noreferrer">Open the official receipt <span>gov.br</span></a>}
+      {e.picks && <ItemPicker expense={e} readOnly={expenseReadOnly} />}
+      <ul className="breakdown">
+        {e.splits.map((s) => {
+          const person = peopleById.get(s.personId);
+          return (
+            <li key={s.personId}>
+              <Avatar person={person} size={20} />
+              {person?.id === currentPersonId ? "You owe" : `${person?.name} owes`}{" "}
+              {formatMoney(s.owes, currency)}{alongside(s.owesOriginal)}
+            </li>
+          );
+        })}
+      </ul>
+      {!expenseReadOnly && e.groupId && e.splits.length >= 2 && (
+        <div className="inline-quick-split">
+          <span className="field-label" id={`quick-split-${e.id}`}>Quick split</span>
+          <div className="quick-action-row" role="group" aria-labelledby={`quick-split-${e.id}`}>
+            <button
+              type="button"
+              className={`chip quick-action ${e.splitMethod === "equally" ? "on" : ""}`}
+              aria-pressed={e.splitMethod === "equally"}
+              onClick={() => applyQuickSplit(e)}
+            >
+              {e.splits.length === 2 ? "50/50" : "Split evenly"}
+            </button>
+            {e.splits.map((split) => {
+              const person = peopleById.get(split.personId);
+              const name = split.personId === currentPersonId ? "you" : person?.name ?? "member";
+              return (
+                <button
+                  key={split.personId}
+                  type="button"
+                  className={`chip quick-action ${fullSplitId === split.personId ? "on" : ""}`}
+                  aria-pressed={fullSplitId === split.personId}
+                  onClick={() => applyQuickSplit(e, split.personId)}
+                >
+                  <Avatar person={person} size={18} /> 100% {name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {!expenseReadOnly && <div className="actions">
+        <button
+          className="btn btn-secondary"
+          type="button"
+          onPointerEnter={preloadAddExpenseModal}
+          onFocus={preloadAddExpenseModal}
+          onPointerDown={preloadAddExpenseModal}
+          onClick={(ev) => {
+            ev.stopPropagation();
+            setEditing(e);
+          }}
+        >
+          Edit
+        </button>
+        <button
+          className="btn-link-danger"
+          onClick={(ev) => {
+            ev.stopPropagation();
+            setDeleting(e);
+          }}
+        >
+          Delete expense
+        </button>
+      </div>}
+      {e.groupId && <SocialThread groupId={e.groupId} scope="expense" scopeId={e.id} readOnly={expenseReadOnly} />}
       {editing && <DeferredAddExpenseModal expense={editing} onClose={() => setEditing(null)} />}
       {deleting && (
         <ConfirmDialog
           title="Delete expense?"
-          description={`Delete "${deleting.description}"? This cannot be undone.`}
+          description={`Delete “${deleting.description}”? You can put it back for ${REMOVED_FOR_DAYS} days.${deleting.repeat ? " It stops repeating. The ones already added stay." : ""}`}
           confirmLabel="Delete expense"
           tone="danger"
           onCancel={() => setDeleting(null)}
           onConfirm={() => {
             dispatch({ type: "deleteExpense", expenseId: deleting.id });
             setDeleting(null);
-          }}
-        />
-      )}
-      {deletingSettlement && (
-        <ConfirmDialog
-          title="Delete payment?"
-          description={`Delete the ${formatMoney(deletingSettlement.amount, settlementCurrency(state, deletingSettlement))} payment? This cannot be undone.`}
-          confirmLabel="Delete payment"
-          tone="danger"
-          onCancel={() => setDeletingSettlement(null)}
-          onConfirm={() => {
-            dispatch({ type: "deleteSettlement", settlementId: deletingSettlement.id });
-            setDeletingSettlement(null);
+            offerUndo(`Deleted ${deleting.description}`, () => dispatch({ type: "restoreRemoved", id: deleting.id }));
           }}
         />
       )}

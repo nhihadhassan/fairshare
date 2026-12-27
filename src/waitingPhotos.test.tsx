@@ -210,7 +210,7 @@ describe("receipt photos taken without internet", () => {
   it("removes the photo with an undone cost, and with a cost that is deleted", async () => {
     browser.navigator.onLine = false;
     await add();
-    await act(async () => store().undo!.run());
+    await act(async () => store().undo!.run!());
     await settle();
     expect(kept()).toHaveLength(0);
     await add();

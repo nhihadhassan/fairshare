@@ -15,7 +15,7 @@ export async function assertUploadAllowance(
   spaceId?: string,
   now = Date.now(),
 ): Promise<void> {
-  const attached = new Set(envelope.state.expenses.flatMap((expense) => expense.receipt ? [expense.receipt.storagePath] : []));
+  const attached = new Set([...envelope.state.expenses, ...(envelope.state.removed ?? []).flatMap((item) => item.expense ? [item.expense] : [])].flatMap((expense) => expense.receipt ? [expense.receipt.storagePath] : []));
   const stale: string[] = [];
   let waiting = 0;
   let cursor: string | undefined;
