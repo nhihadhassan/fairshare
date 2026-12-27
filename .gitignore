@@ -9,3 +9,5 @@ skills-lock.json
 .claude
 # Private account export; keep it local and out of deployments.
 EXPENSES_EXPORT.md
+test-results
+playwright-report

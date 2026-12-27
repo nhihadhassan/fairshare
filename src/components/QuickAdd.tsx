@@ -89,19 +89,19 @@ export function QuickAdd(props: {
           {people.map((person) => {
             const on = included.has(person.id);
             const paid = person.id === payerId;
+            const share = on ? (owes ? formatMoney(owes.get(person.id) ?? 0, currency) : paid ? "Paid" : "In") : "Out";
             return (
               <button
                 key={person.id}
                 type="button"
                 className={`face ${on ? "on" : ""}`}
                 aria-pressed={on}
-                aria-label={paid ? `${nameOf(person)}, paid` : nameOf(person)}
                 disabled={paid && on}
                 onClick={() => props.onToggle(person.id)}
               >
                 <Avatar person={person} size={40} />
-                <span className="face-name">{nameOf(person)}</span>
-                <span className="face-share">{on ? (owes ? formatMoney(owes.get(person.id) ?? 0, currency) : paid ? "Paid" : "In") : "Out"}</span>
+                <span className="face-name">{nameOf(person)}</span>{" "}
+                <span className="face-share">{share}{paid && share !== "Paid" && <span className="sr-only">, paid</span>}</span>
               </button>
             );
           })}

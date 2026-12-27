@@ -75,7 +75,7 @@ export function GroupsPage() {
                     </strong>
                   </div>
                 </div>
-                <div className="member-stack">
+                <div className="member-stack" role="img" aria-label={`Members: ${group.memberIds.map((id) => peopleById.get(id)?.name).join(", ")}`}>
                   {group.memberIds.slice(0, 5).map((id) => (
                     <Avatar key={id} person={peopleById.get(id)} size={28} />
                   ))}
