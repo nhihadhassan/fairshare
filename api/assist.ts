@@ -1,5 +1,6 @@
 import { placeFrom, receiptFrom } from "../src/assistResult.js";
 import { readerAccess } from "./_lib/access.js";
+import { spaceOf } from "./_lib/requestSpace.js";
 import { requireAccountId } from "./_lib/auth.js";
 import { askGemini, assistKey } from "./_lib/gemini.js";
 import { errorResponse, HttpError, json, methodNotAllowed, readJson } from "./_lib/http.js";
@@ -44,8 +45,9 @@ export default {
       const bytes = Buffer.from(typeof body?.image === "string" ? body.image : "", "base64");
       const mimeType = pictureType(bytes);
       if (!mimeType || bytes.byteLength > 1_000_000) throw new HttpError(400, "Send a JPEG or WebP picture no larger than 1 MB.");
-      // Only people in the shared ledger, never just anyone who can sign in.
-      await readerAccess(accountId);
+      // Only people in the first space, never just anyone who can sign in: this costs the person who runs FairShare.
+      const { session } = await readerAccess(accountId, spaceOf(request));
+      if (!session.capabilities.readPictures) throw new HttpError(403, "Reading with Google is not available here.");
       await spend(accountId);
       const said = await askGemini(question, { mimeType, data: bytes.toString("base64") });
       return json(question === "receipt" ? { receipt: receiptFrom(said) } : { place: placeFrom(said) });

@@ -137,6 +137,8 @@ export function installBrowser() {
     getItem: (key: string) => kept.get(key) ?? null,
     setItem: (key: string, value: string) => { kept.set(key, value); },
     removeItem: (key: string) => { kept.delete(key); },
+    key: (index: number) => [...kept.keys()][index] ?? null,
+    get length() { return kept.size; },
   });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 

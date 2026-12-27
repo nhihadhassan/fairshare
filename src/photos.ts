@@ -1,3 +1,4 @@
+import { belongsTo } from "./space";
 import type { AppState, MutationCommand, ReceiptAttachment } from "./types";
 
 /**
@@ -11,6 +12,7 @@ const STORE_NAME = "waiting";
 export interface WaitingPhoto {
   /** Same as `receipt.id`. */
   id: string;
+  /** The device key of its account and space. */
   accountId: string;
   expenseId: string;
   receipt: ReceiptAttachment;
@@ -51,8 +53,9 @@ export async function loadPhotos(accountId: string): Promise<WaitingPhoto[]> {
   return (await allPhotos()).filter((photo) => photo.accountId === accountId);
 }
 
+/** In every space of one account, or for everyone. */
 export async function countPhotos(accountId?: string): Promise<number> {
-  return (accountId ? await loadPhotos(accountId) : await allPhotos()).filter((photo) => !photo.queued).length;
+  return (await allPhotos()).filter((photo) => !accountId || belongsTo(photo.accountId, accountId)).filter((photo) => !photo.queued).length;
 }
 
 export async function savePhoto(photo: WaitingPhoto): Promise<void> {
@@ -72,8 +75,9 @@ export async function removePhotos(ids: string[]): Promise<void> {
   for (const id of ids) await withStore("readwrite", (store) => store.delete(id));
 }
 
+/** From every space of this account. */
 export async function clearPhotos(accountId: string): Promise<void> {
-  await removePhotos((await loadPhotos(accountId)).map((photo) => photo.id));
+  await removePhotos((await allPhotos()).filter((photo) => belongsTo(photo.accountId, accountId)).map((photo) => photo.id));
 }
 
 /** The photo someone else put on this cost while this one was waiting. */

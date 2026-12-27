@@ -8,6 +8,7 @@ import type {
   SessionProfile,
   WorkspaceEnvelopeV3,
 } from "../../src/types.js";
+import { FIRST_SPACE } from "../../src/space.js";
 import { pushKeys } from "./pushKeys.js";
 import { assistKey } from "./gemini.js";
 import { HttpError } from "./http.js";
@@ -26,17 +27,18 @@ const OWNER_CAPABILITIES: CapabilitySet = {
   moderateSocial: true,
 };
 
-export function sessionFor(envelope: WorkspaceEnvelopeV3, accountId: string): SessionProfile {
+export function sessionFor(envelope: WorkspaceEnvelopeV3, accountId: string, spaceId: string = FIRST_SPACE): SessionProfile {
   const link = envelope.accountLinks.find((item) => item.accountId === accountId && item.status === "active");
   if (!link) throw new HttpError(403, "This account does not have access to FairShare.");
   const person = envelope.state.people.find((item) => item.id === link.personId);
   if (!person) throw new HttpError(403, "This account is not linked to a valid person.");
   return {
     accountId,
+    ...(spaceId !== FIRST_SPACE && { spaceId }),
     personId: person.id,
     role: link.role,
     displayName: person.name,
-    capabilities: { ...(link.role === "owner" ? OWNER_CAPABILITIES : MEMBER_CAPABILITIES), ...(assistKey() && { readPictures: true }), ...(pushKeys() && { notify: true }) },
+    capabilities: { ...(link.role === "owner" ? OWNER_CAPABILITIES : MEMBER_CAPABILITIES), ...(assistKey() && spaceId === FIRST_SPACE && { readPictures: true }), ...(pushKeys() && { notify: true }) },
   };
 }
 
@@ -50,7 +52,7 @@ export function canAccessExpense(envelope: WorkspaceEnvelopeV3, session: Session
   return expense.splits.some((split) => split.personId === session.personId);
 }
 
-function emptyReconciliation(): ReconciliationState {
+export function emptyReconciliation(): ReconciliationState {
   return {
     decisions: {},
     matches: {},

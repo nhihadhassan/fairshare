@@ -1,5 +1,6 @@
 import { del, list } from "@vercel/blob";
 import type { WorkspaceEnvelopeV3 } from "../../src/types.js";
+import { receiptPath } from "../../src/space.js";
 import { HttpError } from "./http.js";
 
 export const MAX_UNATTACHED_RECEIPTS = 30;
@@ -11,6 +12,7 @@ export async function assertUploadAllowance(
   envelope: WorkspaceEnvelopeV3,
   accountId: string,
   token: string,
+  spaceId?: string,
   now = Date.now(),
 ): Promise<void> {
   const attached = new Set(envelope.state.expenses.flatMap((expense) => expense.receipt ? [expense.receipt.storagePath] : []));
@@ -18,7 +20,7 @@ export async function assertUploadAllowance(
   let waiting = 0;
   let cursor: string | undefined;
   do {
-    const page = await list({ prefix: `private/receipts/${accountId}/`, token, cursor });
+    const page = await list({ prefix: receiptPath(spaceId, accountId, ""), token, cursor });
     for (const blob of page.blobs) {
       if (attached.has(blob.pathname)) continue;
       if (now - blob.uploadedAt.getTime() > UNATTACHED_LIFETIME_MS) stale.push(blob.pathname);

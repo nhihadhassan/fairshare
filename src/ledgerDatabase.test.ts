@@ -122,9 +122,9 @@ it("saves everything when many people save at the same moment", async () => {
 it("writes neither the ledger nor the history when someone else was first", async () => {
   await move();
   const { envelope } = await readWorkspace();
-  await expect(saveLedger({ ...envelope, revision: 7 }, 6, { kind: "addPerson", personId: "me", at: 1 }, query)).rejects.toBeInstanceOf(LedgerChangedError);
+  await expect(saveLedger({ ...envelope, revision: 7 }, 6, { kind: "addPerson", personId: "me", at: 1 }, "first", query)).rejects.toBeInstanceOf(LedgerChangedError);
   // The history already has revision 7, so this must undo the ledger too.
-  await expect(saveLedger({ ...envelope, ownerPersonId: "wrong" }, 7, { kind: "addPerson", personId: "me", at: 1 }, query)).rejects.toThrow();
+  await expect(saveLedger({ ...envelope, ownerPersonId: "wrong" }, 7, { kind: "addPerson", personId: "me", at: 1 }, "first", query)).rejects.toThrow();
   expect((await readWorkspace()).envelope).toEqual(envelope);
   expect((await history()).length).toBe(1);
 });

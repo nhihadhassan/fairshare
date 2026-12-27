@@ -30,6 +30,7 @@ import { groupCurrency, isForeign, normalizedCurrency } from "../utils/currency"
 import { monthDay, today, tripDates, tripMoment } from "../utils/dates";
 import { formatMoney } from "../utils/money";
 import { NotFoundPage } from "./NotFoundPage";
+import { deviceKey } from "../space";
 
 const PlacesView = lazy(() => import("./PlacesView").then((module) => ({ default: module.PlacesView })));
 const RecapView = lazy(() => import("./RecapView").then((module) => ({ default: module.RecapView })));
@@ -53,7 +54,7 @@ function Trip({ group }: { group: Group }) {
   const dates = tripDates(group.startDate, group.endDate);
 
   const member = group.memberIds.includes(currentPersonId);
-  useEffect(() => { if (member) rememberGroup(session.accountId, group.id); }, [group.id, member, session.accountId]);
+  useEffect(() => { if (member) rememberGroup(deviceKey(session.accountId, session.spaceId), group.id); }, [group.id, member, session.accountId, session.spaceId]);
 
   // The browser's own bar takes the poster's colour while a trip is open.
   useEffect(() => {

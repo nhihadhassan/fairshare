@@ -116,7 +116,7 @@ describe("invitation entry route", () => {
     mocks.signOutEverywhere.mockRejectedValue(new Error("Clerk is down"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     expect(await (await call("DELETE", { personId: "invitee" })).json()).toEqual({ personId: "invitee", status: "removed" });
-    expect(mocks.removeAccess).toHaveBeenCalledWith("owner-account", "invitee");
+    expect(mocks.removeAccess).toHaveBeenCalledWith("owner-account", "invitee", "first");
     expect(mocks.signOutEverywhere).toHaveBeenCalledWith("account-invitee");
     expect(warn).toHaveBeenCalledOnce();
     warn.mockRestore();

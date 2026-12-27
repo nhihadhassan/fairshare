@@ -31,6 +31,13 @@ export function createRedisFake() {
     set(key: string, value: unknown, options?: { ex?: number; nx?: boolean }) {
       return run("set", () => { if (options?.nx && read(key) !== null) return null; write(key, value, options?.ex ? Date.now() + options.ex * 1_000 : Infinity); return "OK"; });
     }
+    del(...keys: string[]) { return run("del", () => keys.filter((key) => values.delete(key)).length); }
+    incr(key: string) { return run("incr", () => { const next = (read<number>(key) ?? 0) + 1; write(key, next); return next; }); }
+    decr(key: string) { return run("decr", () => { const next = (read<number>(key) ?? 0) - 1; write(key, next); return next; }); }
+    scan(_cursor: string, { match }: { match: string }) {
+      const pattern = new RegExp(`^${match.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+      return run("scan", () => ["0", [...values.keys()].filter((key) => pattern.test(key))] as [string, string[]]);
+    }
     expire(key: string, seconds: number) {
       return run("expire", () => { const value = read(key); if (value === null) return 0; write(key, value, Date.now() + seconds * 1_000); return 1; });
     }

@@ -2,20 +2,22 @@ import { BlobPreconditionFailedError, del, get, head, put } from "@vercel/blob";
 import type { AccountLink, MutationCommand, ReceiptAttachment, WorkspaceEnvelopeV3 } from "../../src/types.js";
 import { applyFinancialMutation, changeIdOf, kindOf, receiptAfterEdit } from "../../src/domain.js";
 import { authorizeMutation, sessionFor } from "./authorization.js";
+import { FIRST_SPACE, isSpaceId, receiptPath } from "../../src/space.js";
 import { clerkClient } from "./auth.js";
-import { keepHourlyBackup } from "./backups.js";
+import { keepBackup } from "./backups.js";
 import { announceRevision, spendMemberWrites, spendWrites } from "./freshness.js";
 import { HttpError } from "./http.js";
-import { type LedgerChange, LedgerChangedError, readLedger, saveLedger, usesDatabase } from "./ledgerDatabase.js";
+import { type LedgerChange, LedgerChangedError, readLedger, saveLedger, spacesOf, usesDatabase } from "./ledgerDatabase.js";
 import { isReceiptPath } from "./receiptPaths.js";
 import { validateMutation } from "./validation.js";
 
 const WORKSPACE_PATH = "private/workspace-v3.json";
 const MAX_MUTATION_IDS = 2_000;
-const MEMBER_LEDGER_LIMIT = 3_500_000;
+/** Phones read the whole ledger in one answer, which the host limits in size. */
+const LEDGER_LIMIT = 3_500_000;
 const MAX_RETRIES = 4;
 
-type StoredWorkspace = { envelope: WorkspaceEnvelopeV3; etag: string };
+type StoredWorkspace = { envelope: WorkspaceEnvelopeV3; etag: string; spaceId: string };
 
 export function blobToken(): string {
   // The dedicated name preserves compatibility with the isolated preview store.
@@ -34,6 +36,7 @@ async function validateReceiptMutation(
   accountId: string,
   personId: string,
   command: MutationCommand,
+  spaceId: string,
 ): Promise<{ command: MutationCommand; receiptUsageBytes: number; removedReceiptPaths: string[] }> {
   const mutation = command.mutation;
   if (mutation.type === "deleteExpense") {
@@ -72,7 +75,7 @@ async function validateReceiptMutation(
   }
   const usedElsewhere = envelope.state.expenses.some((expense) => expense.id !== expenseId
     && (expense.receipt?.id === receipt.id || expense.receipt?.storagePath === receipt.storagePath));
-  if (usedElsewhere || receipt.storagePath !== `private/receipts/${accountId}/${receipt.id}` || receipt.createdBy !== personId || receipt.width > 1600 || receipt.height > 1600 || receipt.width < 1 || receipt.height < 1) {
+  if (usedElsewhere || receipt.storagePath !== receiptPath(spaceId, accountId, receipt.id) || receipt.createdBy !== personId || receipt.width > 1600 || receipt.height > 1600 || receipt.width < 1 || receipt.height < 1) {
     throw new HttpError(400, "Receipt attachment metadata is invalid.", "invalid");
   }
   const metadata = await head(receipt.storagePath, { token: blobToken() }).catch((error: unknown) => {
@@ -115,12 +118,18 @@ function isWorkspaceEnvelope(value: unknown): value is WorkspaceEnvelopeV3 {
 /** Two people saved at once and the other one was first. */
 const cameSecond = (error: unknown) => error instanceof BlobPreconditionFailedError || error instanceof LedgerChangedError;
 
-export async function readWorkspace(): Promise<StoredWorkspace> {
+const noAccess = () => new HttpError(403, "This account does not have access to this space.");
+
+/** Reads without asking who wants to know. Only resolveWorkspaceSession decides who may. */
+export async function readWorkspace(spaceId: string = FIRST_SPACE): Promise<StoredWorkspace> {
+  // A space that does not exist gets the same answer as one that belongs to others.
+  if (!isSpaceId(spaceId) || (spaceId !== FIRST_SPACE && !usesDatabase())) throw noAccess();
   if (usesDatabase()) {
-    const envelope = await readLedger();
+    const envelope = await readLedger(spaceId);
+    if (!envelope && spaceId !== FIRST_SPACE) throw noAccess();
     if (!envelope) throw new HttpError(503, "The private workspace has not been migrated yet.");
     if (!isWorkspaceEnvelope(envelope)) throw new HttpError(500, "The private workspace is invalid.");
-    return { envelope, etag: String(envelope.revision) };
+    return { envelope, etag: String(envelope.revision), spaceId };
   }
   const result = await get(WORKSPACE_PATH, {
     access: "private",
@@ -134,7 +143,7 @@ export async function readWorkspace(): Promise<StoredWorkspace> {
   // requires the corresponding strong validator. The resource is read with
   // caching disabled above, so stripping the weak prefix preserves the exact
   // version precondition without allowing a blind overwrite.
-  return { envelope, etag: result.blob.etag.replace(/^W\//, "") };
+  return { envelope, etag: result.blob.etag.replace(/^W\//, ""), spaceId };
 }
 
 async function writeWorkspace(envelope: WorkspaceEnvelopeV3, stored: StoredWorkspace, change: LedgerChange): Promise<void> {
@@ -143,9 +152,9 @@ async function writeWorkspace(envelope: WorkspaceEnvelopeV3, stored: StoredWorks
     throw new HttpError(503, "Saving is paused for a few minutes. Your change is safe on this device and will be sent later.");
   }
   if (usesDatabase()) {
-    await announceRevision(envelope.revision);
-    await saveLedger(envelope, stored.envelope.revision, change);
-    await keepHourlyBackup(stored.envelope, blobToken());
+    await announceRevision(envelope.revision, stored.spaceId);
+    await saveLedger(envelope, stored.envelope.revision, change, stored.spaceId);
+    await keepBackup(stored.envelope, blobToken(), stored.spaceId);
     return;
   }
   // Not a refusal: the change stays queued on the phone.
@@ -162,7 +171,7 @@ async function writeWorkspace(envelope: WorkspaceEnvelopeV3, stored: StoredWorks
     ifMatch: stored.etag,
   });
   // After the save, so that only the phone that won the race makes the copy.
-  await keepHourlyBackup(stored.envelope, blobToken());
+  await keepBackup(stored.envelope, blobToken());
 }
 
 async function invitedPersonId(accountId: string): Promise<string | null> {
@@ -177,14 +186,18 @@ async function invitedPersonId(accountId: string): Promise<string | null> {
   return typeof value === "string" && value.length <= 128 ? value : null;
 }
 
-export async function resolveWorkspaceSession(accountId: string): Promise<StoredWorkspace & { session: ReturnType<typeof sessionFor> }> {
+/** The one door into a ledger: every request passes here before it sees or changes anything. Without a space, opens the account's own. */
+export async function resolveWorkspaceSession(accountId: string, named?: string): Promise<StoredWorkspace & { session: ReturnType<typeof sessionFor> }> {
+  const spaceId = named ?? (usesDatabase() ? (await spacesOf(accountId))[0]?.id : undefined) ?? FIRST_SPACE;
   for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
-    const stored = await readWorkspace();
+    const stored = await readWorkspace(spaceId);
     try {
-      return { ...stored, session: sessionFor(stored.envelope, accountId) };
+      return { ...stored, session: sessionFor(stored.envelope, accountId, spaceId) };
     } catch (error) {
       if (!(error instanceof HttpError) || error.status !== 403) throw error;
     }
+    // Everything below belongs to the first space. Nobody, whoever runs the app, gets into another this way.
+    if (spaceId !== FIRST_SPACE) throw noAccess();
 
     if (stored.envelope.accountLinks.some((link) => link.accountId === accountId && link.status === "disabled")) {
       throw new HttpError(403, "This account no longer has access to FairShare.");
@@ -212,7 +225,7 @@ export async function resolveWorkspaceSession(accountId: string): Promise<Stored
     };
     try {
       await writeWorkspace(envelope, stored, { kind: "linkAccount", personId, at: Date.now() });
-      return { envelope, etag: stored.etag, session: sessionFor(envelope, accountId) };
+      return { ...stored, envelope, session: sessionFor(envelope, accountId) };
     } catch (error) {
       if (!cameSecond(error)) throw error;
     }
@@ -221,9 +234,9 @@ export async function resolveWorkspaceSession(accountId: string): Promise<Stored
 }
 
 /** Saves a change to who can sign in. Only the owner can make one, and never to their own access. */
-async function changeAccess(ownerAccount: string, personId: string, kind: "removeAccess" | "connectAccount", change: (links: AccountLink[]) => AccountLink[]): Promise<void> {
+async function changeAccess(ownerAccount: string, spaceId: string, personId: string, kind: "removeAccess" | "connectAccount", change: (links: AccountLink[]) => AccountLink[]): Promise<void> {
   for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
-    const stored = await resolveWorkspaceSession(ownerAccount);
+    const stored = await resolveWorkspaceSession(ownerAccount, spaceId);
     const { envelope, session } = stored;
     if (!session.capabilities.manageInvites) throw new HttpError(403, "Only the owner can change who has access.");
     if (personId === envelope.ownerPersonId) throw new HttpError(409, "The owner's own access can't be changed here.");
@@ -247,9 +260,9 @@ async function changeAccess(ownerAccount: string, personId: string, kind: "remov
 }
 
 /** Their costs stay. The account stays listed as disabled, so its old invitation can't let it back in. Answers which accounts lost access. */
-export async function removeAccess(ownerAccount: string, personId: string): Promise<string[]> {
+export async function removeAccess(ownerAccount: string, personId: string, spaceId: string = FIRST_SPACE): Promise<string[]> {
   let removed: string[] = [];
-  await changeAccess(ownerAccount, personId, "removeAccess", (links) => {
+  await changeAccess(ownerAccount, spaceId, personId, "removeAccess", (links) => {
     const isTheirs = (link: AccountLink) => link.personId === personId && link.status === "active";
     removed = links.filter(isTheirs).map((link) => link.accountId);
     if (!removed.length) throw new HttpError(404, "This person has no account to remove.");
@@ -260,7 +273,7 @@ export async function removeAccess(ownerAccount: string, personId: string): Prom
 
 /** For someone who already has a sign-in, which an invitation can't be sent to. Also gives removed access back. */
 export async function connectAccount(ownerAccount: string, personId: string, accountId: string): Promise<void> {
-  await changeAccess(ownerAccount, personId, "connectAccount", (links) => {
+  await changeAccess(ownerAccount, FIRST_SPACE, personId, "connectAccount", (links) => {
     if (links.some((link) => link.personId === personId && link.status === "active")) throw new HttpError(409, "This person has already claimed an account.");
     if (accountId === process.env.SPLITWISER_OWNER_USER_ID?.trim() || links.some((link) => link.accountId === accountId && link.status === "active")) {
       throw new HttpError(409, "That email address already belongs to someone else here.");
@@ -309,7 +322,7 @@ function isUpToDate(envelope: WorkspaceEnvelopeV3, command: MutationCommand): bo
   return after.every((id) => recent.has(id));
 }
 
-export async function applyMutationCommand(accountId: string, command: MutationCommand): Promise<WorkspaceEnvelopeV3> {
+export async function applyMutationCommand(accountId: string, command: MutationCommand, spaceId: string = FIRST_SPACE): Promise<WorkspaceEnvelopeV3> {
   if (!command || typeof command.id !== "string" || command.id.length < 8 || command.id.length > 160 || !Number.isInteger(command.baseRevision) || !command.mutation
     || (command.basedOnChangeId !== undefined && !isId(command.basedOnChangeId))
     || (command.after !== undefined && !(Array.isArray(command.after) && command.after.length <= MAX_MUTATION_IDS && command.after.every(isId)))) {
@@ -317,7 +330,7 @@ export async function applyMutationCommand(accountId: string, command: MutationC
   }
   validateMutation(command.mutation);
   for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
-    const stored = await resolveWorkspaceSession(accountId);
+    const stored = await resolveWorkspaceSession(accountId, spaceId);
     if (stored.envelope.appliedMutationIds.includes(command.id)) return stored.envelope;
     const kind = kindOf(command);
     // Only the owner may edit a group, so only the owner may learn that its status differs.
@@ -334,7 +347,7 @@ export async function applyMutationCommand(accountId: string, command: MutationC
       if (current === undefined) throw new HttpError(404, "This was removed on another device.", "gone");
       if (current !== command.basedOnChangeId) throw new HttpError(409, "Someone else changed this.", "clash");
     }
-    const validated = await validateReceiptMutation(stored.envelope, accountId, stored.session.personId, command);
+    const validated = await validateReceiptMutation(stored.envelope, accountId, stored.session.personId, command, spaceId);
     const now = Date.now();
     let state: WorkspaceEnvelopeV3["state"];
     try {
@@ -350,18 +363,17 @@ export async function applyMutationCommand(accountId: string, command: MutationC
       receiptUsageBytes: validated.receiptUsageBytes,
       state,
     };
+    const size = JSON.stringify(envelope.state).length;
+    if (size > LEDGER_LIMIT && size > JSON.stringify(stored.envelope.state).length) {
+      throw new HttpError(413, "The ledger is full, so nothing more can be added. Remove something first.", "invalid");
+    }
     if (stored.session.role !== "owner") {
-      // Phones read the whole ledger in one answer, which the host limits in size.
-      const size = JSON.stringify(envelope.state).length;
-      if (size > MEMBER_LEDGER_LIMIT && size > JSON.stringify(stored.envelope.state).length) {
-        throw new HttpError(413, "The ledger is full, so nothing more can be added. Ask the owner to make room.", "invalid");
-      }
       // Not a refusal: the change stays queued on the phone.
       if (!await spendMemberWrites(accountId)) throw new HttpError(503, "You have saved a lot in a short time, so this will be sent later. It is safe on this device.");
     }
     try {
       await writeWorkspace(envelope, stored, { kind: command.mutation.type, personId: stored.session.personId, at: now, command: validated.command });
-      const removable = validated.removedReceiptPaths.filter(isReceiptPath);
+      const removable = validated.removedReceiptPaths.filter((path) => isReceiptPath(path, spaceId));
       if (removable.length) {
         void del(removable, { token: blobToken() }).catch(() => undefined);
       }

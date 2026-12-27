@@ -3,9 +3,11 @@ import { accountIdFrom } from "./accountId";
 import { signInKey } from "./signInKey";
 import { noteServerVersion } from "./appShell";
 import { photoBlob, type WaitingPhoto } from "./photos";
+import { SPACE_HEADER } from "./space";
 import type { AuthorizedSnapshot, MutationCommand, RefusalCode } from "./types";
 
-export type TokenProvider = () => Promise<string | null>;
+/** `space` says which space the requests are for, once that is known. */
+export type TokenProvider = (() => Promise<string | null>) & { space?: () => string | undefined };
 
 export const COMPRESSED_MUTATION_CONTENT_TYPE = "application/vnd.splitwiser.mutation+gzip";
 const COMPRESSION_THRESHOLD_BYTES = 200_000;
@@ -71,18 +73,20 @@ function tokenAccountId(token: string): string | null {
  * Refuse it if that is no longer this workspace's account, so a queued change
  * can never be sent as someone else during an account switch.
  */
-export function tokenProviderFor(accountId: string, getToken: TokenProvider): TokenProvider {
-  return async () => {
+export function tokenProviderFor(accountId: string, getToken: TokenProvider, space?: () => string | undefined): TokenProvider {
+  return Object.assign(async () => {
     const token = await getToken();
     if (token && tokenAccountId(token) !== accountId) throw new Error("The signed-in account changed. Open the workspace again to continue.");
     return token;
-  };
+  }, { space });
 }
 
-async function authorizedHeaders(getToken: TokenProvider): Promise<HeadersInit> {
+/** Who is asking, and about which space. */
+export async function authorizedHeaders(getToken: TokenProvider): Promise<Record<string, string>> {
+  const space = getToken.space?.();
   const token = await getToken();
   if (!token) throw new Error("Could not connect to your sign-in session.");
-  return { Authorization: `Bearer ${token}` };
+  return { Authorization: `Bearer ${token}`, ...(space && { [SPACE_HEADER]: space }) };
 }
 
 async function requestState(getToken: TokenProvider, query: string, signal?: AbortSignal): Promise<AuthorizedSnapshot | { unchanged: true }> {

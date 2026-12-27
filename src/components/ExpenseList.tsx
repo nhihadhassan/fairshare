@@ -15,6 +15,7 @@ import { DeferredAddExpenseModal, preloadAddExpenseModal } from "./DeferredAddEx
 import { CategoryIcon, PaymentIcon } from "./Icons";
 import { SocialThread } from "./SocialThread";
 import { ConfirmDialog } from "./Dialog";
+import { authorizedHeaders } from "../cloud";
 
 type FeedItem =
   | { kind: "expense"; date: string; createdAt: number; expense: Expense }
@@ -56,9 +57,8 @@ export function ExpenseList({
   async function openReceipt(expense: Expense) {
     if (!expense.receipt || !getToken) return;
     try {
-      const token = await getToken();
       const response = await fetch(`/api/receipts/${encodeURIComponent(expense.receipt.id)}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        headers: await authorizedHeaders(getToken),
         cache: "no-store",
       });
       if (!response.ok) throw new Error("Receipt could not be opened.");

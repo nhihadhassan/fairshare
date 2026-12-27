@@ -8,9 +8,9 @@ const WORKSPACE_PATH = "private/workspace-v3.json";
 const USAGE = `Usage: node scripts/ledger-database.mjs <prepare|copy|check|back> [--write] [--replace]
 
   prepare  Make the tables.
-  copy     Copy the ledger file into the database. --replace if the database already holds one.
+  copy     Copy the ledger file into the database, as the first space. --replace if the database already holds one.
   check    Compare the file and the database. Changes nothing.
-  back     Copy the database's ledger into the file again.
+  back     Copy the first space's ledger into the file again.
 
 prepare, copy and back only say what they would do until --write is added.`;
 
@@ -24,7 +24,7 @@ async function readFileLedger(store, token) {
 }
 
 async function readDatabaseLedger(query) {
-  const { rows } = await query("select envelope from fairshare.ledger");
+  const { rows } = await query("select envelope from fairshare.spaces where id = 'first'");
   if (!rows.length) return null;
   validateState(rows[0].envelope.state);
   return rows[0].envelope;
@@ -49,16 +49,11 @@ export async function run(command, { query, store = blob, token, write = false, 
     if (database && database.revision >= file.envelope.revision) throw new Error("The database's ledger is as new as the file, or newer. Nothing was copied.");
     if (!write) return { ...report, done: false };
     const { envelope } = file;
-    const { rows } = await query(
-      `with saved as (
-         insert into fairshare.ledger (revision, envelope) values ($1, $2)
-         on conflict (only_row) do update set revision = excluded.revision, envelope = excluded.envelope where fairshare.ledger.revision = $3
-         returning revision
-       )
-       insert into fairshare.changes (revision, kind, saved_at, detail) select revision, 'start', $4, $2 from saved returning revision`,
-      [envelope.revision, JSON.stringify(envelope), database?.revision ?? -1, Date.now()],
-    );
-    if (!rows.length) throw new Error("The database changed while copying. Nothing was copied.");
+    const whole = JSON.stringify(envelope);
+    const { rows } = await query("select fairshare.save('first', $1, $2, $3, $4, $5, null, 'start', null, $6, $3, 'FairShare') as saved", [
+      database?.revision ?? null, envelope.revision, whole, JSON.stringify(envelope.accountLinks), envelope.receiptUsageBytes, Date.now(),
+    ]);
+    if (rows[0]?.saved !== true) throw new Error("The database changed while copying. Nothing was copied.");
   } else if (command === "back") {
     if (!database) throw new Error("The database holds no ledger.");
     if (report.same) return { ...report, done: false };

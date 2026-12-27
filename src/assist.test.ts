@@ -5,7 +5,7 @@ const server = vi.hoisted(() => ({ counts: new Map<string, number>(), redis: tru
 vi.mock("../api/_lib/auth.js", () => ({ requireAccountId: async () => "account-secret-name" }));
 vi.mock("../api/_lib/access.js", async () => {
   const { HttpError } = await import("../api/_lib/http.js");
-  return { readerAccess: async () => { if (!server.member) throw new HttpError(403, "This account does not have an accepted invitation."); } };
+  return { readerAccess: async () => { if (!server.member) throw new HttpError(403, "This account does not have an accepted invitation."); return { session: { capabilities: { readPictures: true } } }; } };
 });
 vi.mock("../api/_lib/redis.js", () => ({ connectRedis: () => server.redis ? { incr: async (key: string) => { server.counts.set(key, (server.counts.get(key) ?? 0) + 1); return server.counts.get(key); }, expire: async () => 1 } : null }));
 const { default: assist } = await import("../api/assist.js");

@@ -12,7 +12,7 @@ vi.mock("@clerk/backend", () => ({ createClerkClient: vi.fn(() => ({ users: { ge
 vi.mock("../api/_lib/auth.js", () => ({ requireAccountId: async () => auth.accountId, clerkClient: () => ({ users: { getUser: async (id: string) => ({ publicMetadata: id === "account-sam" ? { splitwiserPersonId: "person-sam" } : {} }) } }) }));
 
 const { applyMutationCommand } = await import("../api/_lib/workspace.js");
-const { BACKUP_SLOTS, keepHourlyBackup } = await import("../api/_lib/backups.js");
+const { BACKUP_SLOTS, keepBackup } = await import("../api/_lib/backups.js");
 const { default: endpoint } = await import("../api/backups.js");
 // @ts-expect-error A plain script without type declarations.
 const { restore } = await import("../scripts/restore-backup.mjs");
@@ -71,7 +71,7 @@ describe("hourly backups", () => {
   it("never keeps more than fourteen days of hours", async () => {
     for (let hour = 0; hour < BACKUP_SLOTS + 5; hour += 1) {
       vi.setSystemTime(START + hour * HOUR);
-      await keepHourlyBackup({ updatedAt: new Date(START + (hour - 1) * HOUR).toISOString() } as WorkspaceEnvelopeV3, "synthetic-test-token");
+      await keepBackup({ updatedAt: new Date(START + (hour - 1) * HOUR).toISOString() } as WorkspaceEnvelopeV3, "synthetic-test-token");
     }
     expect(backups()).toHaveLength(BACKUP_SLOTS);
     const oldest = Math.min(...backups().map(([, file]) => file.uploadedAt.getTime()));
@@ -95,7 +95,7 @@ describe("hourly backups", () => {
       signal = (options as { abortSignal?: AbortSignal }).abortSignal;
       return new Promise(() => undefined);
     });
-    const saving = keepHourlyBackup(envelope(), "synthetic-test-token");
+    const saving = keepBackup(envelope(), "synthetic-test-token");
     await vi.advanceTimersByTimeAsync(4_000);
     await saving;
     expect(signal?.aborted).toBe(true);

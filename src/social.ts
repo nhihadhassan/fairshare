@@ -1,5 +1,5 @@
 import type { Reaction, SocialItem } from "./types";
-import type { TokenProvider } from "./cloud";
+import { authorizedHeaders, type TokenProvider } from "./cloud";
 
 export interface SocialFeed {
   items: SocialItem[];
@@ -9,16 +9,10 @@ export interface SocialFeed {
 }
 export interface SocialUnreadSummary { unreadByGroup: Record<string, number>; totalUnread: number; }
 
-async function headers(getToken: TokenProvider): Promise<HeadersInit> {
-  const token = await getToken();
-  if (!token) throw new Error("Sign in is required.");
-  return { Authorization: `Bearer ${token}` };
-}
-
 async function request<T>(getToken: TokenProvider, method: string, body?: unknown, query = ""): Promise<T> {
   const response = await fetch(`/api/social${query}`, {
     method,
-    headers: { ...(await headers(getToken)), ...(body ? { "Content-Type": "application/json" } : {}) },
+    headers: { ...(await authorizedHeaders(getToken)), ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     cache: "no-store",
   });

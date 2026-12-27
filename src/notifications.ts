@@ -1,4 +1,4 @@
-type GetToken = () => Promise<string | null>;
+import { authorizedHeaders, type TokenProvider as GetToken } from "./cloud";
 
 /** Whose notifications this phone shows. */
 const KEY = "fairshare-notify";
@@ -7,10 +7,9 @@ export const notifiesHere = (accountId: string) => saved() === accountId && canN
 export const canNotify = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 async function ask<T>(getToken: GetToken, method: "GET" | "POST" | "DELETE", body?: unknown): Promise<T> {
-  const token = await getToken();
   const response = await fetch("/api/push", {
     method,
-    headers: { Authorization: `Bearer ${token}`, ...(body !== undefined && { "Content-Type": "application/json" }) },
+    headers: { ...(await authorizedHeaders(getToken)), ...(body !== undefined && { "Content-Type": "application/json" }) },
     ...(body !== undefined && { body: JSON.stringify(body) }),
     signal: AbortSignal.timeout(10_000),
   });

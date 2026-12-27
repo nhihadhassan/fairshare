@@ -1,5 +1,6 @@
 import type { Redis } from "@upstash/redis";
 import type { Reaction, SessionProfile, SocialItem, WorkspaceEnvelopeV3 } from "../../src/types.js";
+import { FIRST_SPACE } from "../../src/space.js";
 import type { CheckedAccess } from "./freshness.js";
 import { HttpError } from "./http.js";
 import { connectRedis } from "./redis.js";
@@ -14,13 +15,13 @@ function redisClient(): Redis {
   return redis;
 }
 
-function groupKey(groupId: string): string {
-  return `social:group:${groupId}`;
-}
+/** Groups in two spaces can have the same ID, so every key says whose it is. */
+export const socialKey = (spaceId: string | undefined, name: string) => !spaceId || spaceId === FIRST_SPACE ? `social:${name}` : `social:space:${spaceId}:${name}`;
 
-function itemKey(itemId: string): string {
-  return `social:item:${itemId}`;
-}
+type InSpace = Pick<SessionProfile, "spaceId">;
+const groupKey = ({ spaceId }: InSpace, groupId: string) => socialKey(spaceId, `group:${groupId}`);
+const itemKey = ({ spaceId }: InSpace, itemId: string) => socialKey(spaceId, `item:${itemId}`);
+const readKey = ({ spaceId, accountId }: SessionProfile, groupId: string) => socialKey(spaceId, `read:${accountId}:${groupId}`);
 
 export function requireGroupMember(envelope: WorkspaceEnvelopeV3, session: SessionProfile, groupId: string) {
   const group = envelope.state.groups.find((item) => item.id === groupId);
@@ -80,8 +81,8 @@ async function consumeWriteAllowance(redis: Redis, accountId: string): Promise<v
 const LOCK_SECONDS = 5;
 
 /** One change to a message at a time, so two taps cannot undo each other or bring back a deleted one. */
-async function alone<T>(redis: Redis, itemId: string, work: () => Promise<T>): Promise<T> {
-  const lock = `social:lock:${itemId}`;
+async function alone<T>(redis: Redis, session: SessionProfile, itemId: string, work: () => Promise<T>): Promise<T> {
+  const lock = socialKey(session.spaceId, `lock:${itemId}`);
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (await redis.set(lock, 1, { nx: true, ex: LOCK_SECONDS })) {
       try {
@@ -96,8 +97,8 @@ async function alone<T>(redis: Redis, itemId: string, work: () => Promise<T>): P
 }
 
 /** One command for a whole page of messages, to spare the free allowance. */
-async function readItems(redis: Redis, ids: string[]): Promise<Array<SocialItem | null>> {
-  return ids.length ? redis.mget<Array<SocialItem | null>>(...ids.map(itemKey)) : [];
+async function readItems(redis: Redis, session: SessionProfile, ids: string[]): Promise<Array<SocialItem | null>> {
+  return ids.length ? redis.mget<Array<SocialItem | null>>(...ids.map((id) => itemKey(session, id))) : [];
 }
 
 type SocialFeed = { items: SocialItem[]; unread: number; readOnly: false };
@@ -106,11 +107,11 @@ export async function listSocial(access: CheckedAccess, groupId: string, after =
   requireVisibleGroup(access, groupId);
   const { session } = access;
   const redis = redisClient();
-  const ids = await redis.zrange<string[]>(groupKey(groupId), after ? `(${after}` : "-inf", "+inf", { byScore: true });
+  const ids = await redis.zrange<string[]>(groupKey(session, groupId), after ? `(${after}` : "-inf", "+inf", { byScore: true });
   const boundedIds = ids.slice(-100);
-  const values = await readItems(redis, boundedIds);
+  const values = await readItems(redis, session, boundedIds);
   const items = values.filter((item): item is SocialItem => Boolean(item));
-  const readCursor = Number(await redis.get<number>(`social:read:${session.accountId}:${groupId}`) ?? 0);
+  const readCursor = Number(await redis.get<number>(readKey(session, groupId)) ?? 0);
   return { items, unread: items.filter((item) => item.createdAt > readCursor && item.authorPersonId !== session.personId).length, readOnly: false };
 }
 
@@ -127,10 +128,10 @@ export async function unreadSocialSummary(
 ): Promise<{ unreadByGroup: Record<string, number>; totalUnread: number }> {
   const redis = redisClient();
   const pairs = await Promise.all(groupIds.map(async (groupId) => {
-    const ids = await redis.zrange<string[]>(groupKey(groupId), "-inf", "+inf", { byScore: true });
+    const ids = await redis.zrange<string[]>(groupKey(session, groupId), "-inf", "+inf", { byScore: true });
     const [values, cursor] = await Promise.all([
-      readItems(redis, ids.slice(-100)),
-      redis.get<number>(`social:read:${session.accountId}:${groupId}`),
+      readItems(redis, session, ids.slice(-100)),
+      redis.get<number>(readKey(session, groupId)),
     ]);
     const readCursor = Number(cursor ?? 0);
     const unread = values.filter((item): item is SocialItem => Boolean(item)).filter((item) => item.createdAt > readCursor && item.authorPersonId !== session.personId).length;
@@ -170,14 +171,14 @@ export async function createSocial(
     reactions: [],
   };
   await Promise.all([
-    redis.set(itemKey(item.id), item),
-    redis.zadd(groupKey(groupId), { score: item.createdAt, member: item.id }),
+    redis.set(itemKey(session, item.id), item),
+    redis.zadd(groupKey(session, groupId), { score: item.createdAt, member: item.id }),
   ]);
   return item;
 }
 
 async function mutableItem(redis: Redis, envelope: WorkspaceEnvelopeV3, session: SessionProfile, itemId: string): Promise<SocialItem> {
-  const item = await redis.get<SocialItem>(itemKey(itemId));
+  const item = await redis.get<SocialItem>(itemKey(session, itemId));
   if (!item) throw new HttpError(404, "Message was not found.");
   const group = requireGroupMember(envelope, session, item.groupId);
   if (group.status === "closed") throw new HttpError(409, "This group is closed and read-only.");
@@ -193,12 +194,12 @@ export async function editSocial(
   const cleanBody = body.trim();
   if (!cleanBody || cleanBody.length > 2_000) throw new HttpError(400, "Message must be between 1 and 2,000 characters.");
   const redis = redisClient();
-  return alone(redis, itemId, async () => {
+  return alone(redis, session, itemId, async () => {
     const item = await mutableItem(redis, envelope, session, itemId);
     if (!canManageSocialItem(session, item)) throw new HttpError(403, "You can only edit your own message.");
     await consumeWriteAllowance(redis, session.accountId);
     const next = { ...item, body: cleanBody, updatedAt: Date.now() };
-    await redis.set(itemKey(item.id), next);
+    await redis.set(itemKey(session, item.id), next);
     return next;
   });
 }
@@ -209,12 +210,12 @@ export async function deleteSocial(
   itemId: string,
 ): Promise<SocialItem> {
   const redis = redisClient();
-  return alone(redis, itemId, async () => {
+  return alone(redis, session, itemId, async () => {
     const item = await mutableItem(redis, envelope, session, itemId);
     if (!canManageSocialItem(session, item)) throw new HttpError(403, "You can only delete your own message.");
     await consumeWriteAllowance(redis, session.accountId);
     const next = { ...item, body: "", deletedAt: Date.now(), updatedAt: Date.now(), reactions: [] };
-    await redis.set(itemKey(item.id), next);
+    await redis.set(itemKey(session, item.id), next);
     return next;
   });
 }
@@ -227,13 +228,13 @@ export async function reactToSocial(
 ): Promise<SocialItem> {
   if (!ALLOWED_REACTIONS.has(emoji)) throw new HttpError(400, "Reaction is not supported.");
   const redis = redisClient();
-  return alone(redis, itemId, async () => {
+  return alone(redis, session, itemId, async () => {
     const item = await mutableItem(redis, envelope, session, itemId);
     if (item.deletedAt) throw new HttpError(409, "Deleted messages cannot be reacted to.");
     await consumeWriteAllowance(redis, session.accountId);
     const reactions = toggleReaction(item.reactions, session.personId, emoji);
     const next = { ...item, reactions, updatedAt: Date.now() };
-    await redis.set(itemKey(item.id), next);
+    await redis.set(itemKey(session, item.id), next);
     return next;
   });
 }
@@ -242,5 +243,5 @@ export async function markSocialRead(access: CheckedAccess, groupId: string, cur
   requireVisibleGroup(access, groupId);
   if (!Number.isFinite(cursor) || cursor < 0) throw new HttpError(400, "Read cursor is invalid.");
   const redis = redisClient();
-  await redis.set(`social:read:${access.session.accountId}:${groupId}`, Math.floor(cursor));
+  await redis.set(readKey(access.session, groupId), Math.floor(cursor));
 }

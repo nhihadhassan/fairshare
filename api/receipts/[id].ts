@@ -1,4 +1,5 @@
 import { get } from "@vercel/blob";
+import { spaceOf } from "../_lib/requestSpace.js";
 import { requireAccountId } from "../_lib/auth.js";
 import { errorResponse, HttpError, methodNotAllowed } from "../_lib/http.js";
 import { blobToken, resolveWorkspaceSession } from "../_lib/workspace.js";
@@ -10,12 +11,13 @@ export default {
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     try {
       const accountId = await requireAccountId(request);
-      const { envelope, session } = await resolveWorkspaceSession(accountId);
+      const space = spaceOf(request);
+      const { envelope, session } = await resolveWorkspaceSession(accountId, space);
       const id = decodeURIComponent(new URL(request.url).pathname.split("/").pop() ?? "");
       const expense = envelope.state.expenses.find((item) => item.receipt?.id === id);
       if (!expense?.receipt) throw new HttpError(404, "Receipt was not found.");
       if (!canAccessExpense(envelope, session, expense.id)) throw new HttpError(403, "You cannot view this receipt.");
-      if (!isReceiptPath(expense.receipt.storagePath)) throw new HttpError(404, "Receipt image was not found.");
+      if (!isReceiptPath(expense.receipt.storagePath, space)) throw new HttpError(404, "Receipt image was not found.");
       const blob = await get(expense.receipt.storagePath, { access: "private", token: blobToken(), useCache: true });
       if (!blob || blob.statusCode !== 200) throw new HttpError(404, "Receipt image was not found.");
       return new Response(blob.stream, {

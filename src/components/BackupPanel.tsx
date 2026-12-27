@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { BackupSummary } from "../types";
 import { useStore } from "../store";
+import { authorizedHeaders } from "../cloud";
 
 function saveFile(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
@@ -21,9 +22,8 @@ export function BackupPanel() {
   if (session.role !== "owner" || !getToken) return null;
 
   async function request(query: string): Promise<Response> {
-    const token = await getToken?.();
-    if (!token) throw new Error("Sign in again to open backups.");
-    const response = await fetch(`/api/backups${query}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    if (!getToken) throw new Error("Sign in again to open backups.");
+    const response = await fetch(`/api/backups${query}`, { headers: await authorizedHeaders(getToken), cache: "no-store" });
     if (response.ok) return response;
     const body = await response.json().catch(() => null) as { error?: string } | null;
     throw new Error(body?.error ?? "Backups are temporarily unavailable.");
@@ -52,7 +52,7 @@ export function BackupPanel() {
   return (
     <section className="backup-panel" aria-labelledby="backup-title">
       <h3 id="backup-title">Backups</h3>
-      <p>The first change in each hour keeps a copy of everything as it was before. Copies stay for at least 14 days. Receipt photos aren’t included.</p>
+      <p>The first change in each {session.spaceId ? "day" : "hour"} keeps a copy of everything as it was before. Copies stay for at least 14 days. Receipt photos aren’t included.</p>
       <div className="held-change-actions">
         <button className="btn btn-secondary" type="button" disabled={working} onClick={() => void download("now", new Date().toISOString())}>Download a copy</button>
         <button className="btn btn-secondary" type="button" aria-disabled={working} aria-expanded={showing} onClick={() => {
@@ -67,8 +67,8 @@ export function BackupPanel() {
         }}>{showing ? "Hide earlier copies" : "Show earlier copies"}</button>
       </div>
       {message && <p role={message.failed ? "alert" : "status"} className={message.failed ? "form-error" : undefined}>{message.text}</p>}
-      {/* A save in a later hour than the newest copy should have made another. */}
-      {backups?.[0] && cloud.lastSavedAt && Date.parse(cloud.lastSavedAt) - Date.parse(backups[0].savedAt) > 65 * 60_000 && (
+      {/* A save in a later hour, or day, than the newest copy should have made another. */}
+      {backups?.[0] && cloud.lastSavedAt && Date.parse(cloud.lastSavedAt) - Date.parse(backups[0].savedAt) > (session.spaceId ? 25 * 60 : 65) * 60_000 && (
         <p role="alert" className="form-error">Automatic copies have stopped. Download a copy now to keep your latest changes.</p>
       )}
       {showing && backups && (

@@ -21,6 +21,7 @@ import { readQuickLine } from "../utils/quickLine";
 import { hasLink } from "../utils/sharedLink";
 import { tripLink } from "../tripViews";
 import { keepUnfinishedLine, likelyGroupId, unfinishedLine } from "../quickAdd";
+import { deviceKey, receiptPath } from "../space";
 import { Modal } from "./Modal";
 import { Avatar } from "./Avatar";
 import { DatePicker } from "./DatePicker";
@@ -145,7 +146,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   // A new cost starts as one typed line. "All details" opens the full form with the same values.
   const [quick, setQuick] = useState(!expense && !start);
   const unfinishedKey = (group: string) => (friendId && !group ? `friend:${friendId}` : group);
-  const [kept, setKept] = useState(() => (expense || start ? "" : unfinishedLine(session.accountId, unfinishedKey(initialGroupId))));
+  const [kept, setKept] = useState(() => (expense || start ? "" : unfinishedLine(deviceKey(session.accountId, session.spaceId), unfinishedKey(initialGroupId))));
   const [line, setLine] = useState("");
   const [reading, setReading] = useState(() => readLine("", initialGroupId));
 
@@ -240,11 +241,11 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
   // Closing by accident, or the phone closing the app, must not lose what was typed.
   useEffect(() => {
     if (expense || start) return;
-    keepUnfinishedLine(session.accountId, unfinishedKey(selectedGroupId), line);
+    keepUnfinishedLine(deviceKey(session.accountId, session.spaceId), unfinishedKey(selectedGroupId), line);
   }, [line, selectedGroupId]);
 
   function forgetLine() {
-    if (!expense && !start) keepUnfinishedLine(session.accountId, unfinishedKey(selectedGroupId), "");
+    if (!expense && !start) keepUnfinishedLine(deviceKey(session.accountId, session.spaceId), unfinishedKey(selectedGroupId), "");
   }
 
   function initFromExpense(forMethod: SplitMethod): Record<string, string> {
@@ -537,7 +538,7 @@ export function AddExpenseModal({ onClose, groupId, friendId, expense, start }: 
       replaces: expense?.receipt?.id,
       receipt: {
         id,
-        storagePath: `private/receipts/${session.accountId}/${id}`,
+        storagePath: receiptPath(session.spaceId, session.accountId, id),
         fileName,
         mimeType: blob.type as ReceiptAttachment["mimeType"],
         sizeBytes: blob.size,

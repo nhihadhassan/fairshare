@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useStore } from "../store";
 import { ConfirmDialog } from "./Dialog";
 import { Modal } from "./Modal";
+import { authorizedHeaders } from "../cloud";
 
 /** Signs someone out on every phone. The owner can do it for a friend who has no other phone. */
 export function LostPhoneModal({ onClose }: { onClose: () => void }) {
@@ -20,10 +21,9 @@ export function LostPhoneModal({ onClose }: { onClose: () => void }) {
     setError("");
     setDone("");
     try {
-      const token = await getToken?.();
       const response = await fetch("/api/session", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json", ...(getToken && await authorizedHeaders(getToken)) },
         body: JSON.stringify({ signOut: id, ...(id === currentPersonId && { keep: sessionId }) }),
       });
       const reply = await response.json().catch(() => null) as { error?: string } | null;
