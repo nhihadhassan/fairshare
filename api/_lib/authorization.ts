@@ -8,10 +8,12 @@ import type {
   SessionProfile,
   WorkspaceEnvelopeV3,
 } from "../../src/types.js";
+import { mayManageGroup } from "../../src/domain.js";
 import { FIRST_SPACE } from "../../src/space.js";
 import { pushKeys } from "./pushKeys.js";
 import { assistKey } from "./gemini.js";
 import { HttpError } from "./http.js";
+import { usesDatabase } from "./ledgerDatabase.js";
 
 const MEMBER_CAPABILITIES: CapabilitySet = {
   manageInvites: false,
@@ -38,7 +40,7 @@ export function sessionFor(envelope: WorkspaceEnvelopeV3, accountId: string, spa
     personId: person.id,
     role: link.role,
     displayName: person.name,
-    capabilities: { ...(link.role === "owner" ? OWNER_CAPABILITIES : MEMBER_CAPABILITIES), ...(assistKey() && spaceId === FIRST_SPACE && { readPictures: true }), ...(pushKeys() && { notify: true }) },
+    capabilities: { ...(link.role === "owner" ? OWNER_CAPABILITIES : MEMBER_CAPABILITIES), ...(assistKey() && spaceId === FIRST_SPACE && { readPictures: true }), ...(pushKeys() && { notify: true }), ...(usesDatabase() && { spaces: true }) },
   };
 }
 
@@ -98,6 +100,7 @@ export function authorizedSnapshot(
       personIds.add(settlement.toId);
     }
   });
+  envelope.state.people.forEach((person) => { if (person.addedBy === session.personId) personIds.add(person.id); });
   const state: AppState = {
     people: envelope.state.people.filter((person) => personIds.has(person.id)),
     groups: envelope.state.groups.filter((group) => groupIds.has(group.id)),
@@ -160,11 +163,11 @@ const WHO_MAY: Record<FinancialMutation["type"], "owner" | "member"> = {
   setTripMarks: "member",
   confirmSettlement: "member",
   setPayPal: "member",
-  addPerson: "owner",
-  addGroup: "owner",
-  updateGroup: "owner",
+  addPerson: "member",
+  addGroup: "member",
+  updateGroup: "member",
+  setTripStatus: "member",
   deleteGroup: "owner",
-  setTripStatus: "owner",
   updateReconciliation: "owner",
   updateLinkedExpense: "owner",
 };
@@ -189,6 +192,17 @@ export function authorizeMutation(
     return;
   }
   if (allowed !== "member") throw new HttpError(403, "Only the owner can make this change.", "forbidden");
+  if (mutation.type === "updateGroup" || mutation.type === "setTripStatus") {
+    const group = envelope.state.groups.find((item) => item.id === (mutation.type === "updateGroup" ? mutation.group.id : mutation.groupId));
+    // One they can't see and one that is gone get the same answer.
+    if (!group?.memberIds.includes(session.personId)) throw new HttpError(404, "Group was not found.", "gone");
+    if (!mayManageGroup(session, group)) throw new HttpError(403, "Only the owner or whoever made this group can change it.", "forbidden");
+  }
+  if (mutation.type === "addGroup" || mutation.type === "updateGroup") {
+    const visible = new Set(authorizedSnapshot(envelope, session).state.people.map((person) => person.id));
+    if (!mutation.group.memberIds.includes(session.personId)) throw new HttpError(400, "You have to be in the group yourself.", "invalid");
+    if (mutation.group.memberIds.some((id) => !visible.has(id))) throw new HttpError(403, "You cannot add this person to a group.", "forbidden");
+  }
   const financialGroupIds = financialGroupIdsForMutation(envelope.state, mutation);
   if (financialGroupIds.some((groupId) => groupId === undefined)) throw new HttpError(404, "Financial item was not found.", "gone");
   const stringGroupIds = new Set(financialGroupIds.filter((groupId): groupId is string => typeof groupId === "string"));

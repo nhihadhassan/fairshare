@@ -120,6 +120,29 @@ export async function signOutEverywhere(accountId: string, keep?: string): Promi
   }
 }
 
+/** The addresses Clerk has confirmed belong to this account, in lower case. */
+export async function accountEmails(accountId: string): Promise<string[]> {
+  const clerk = clerkClient();
+  const user = await clerk.users.getUser(await movedUserId(clerk, accountId) ?? accountId);
+  return user.emailAddresses.filter((address) => address.verification?.status === "verified").map((address) => address.emailAddress.toLowerCase());
+}
+
+/** Removes the sign-in itself, at both addresses. Safe to run again. */
+export async function deleteSignIn(accountId: string): Promise<void> {
+  const main = clerkClient();
+  const secretKey = process.env.OLD_ADDRESS_CLERK_SECRET_KEY?.trim();
+  const places = [
+    { clerk: main, userId: await movedUserId(main, accountId) ?? accountId },
+    ...(secretKey ? [{ clerk: createClerkClient({ secretKey }), userId: accountId }] : []),
+  ];
+  // The main one last: until it is gone, the person can still try again.
+  for (const { clerk, userId } of places.reverse()) {
+    await clerk.users.deleteUser(userId).catch((error: unknown) => {
+      if ((error as { status?: number }).status !== 404) throw error;
+    });
+  }
+}
+
 export function clerkClient() {
   return createClerkClient({
     secretKey: requiredEnvironment("CLERK_SECRET_KEY"),

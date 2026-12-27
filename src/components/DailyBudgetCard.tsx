@@ -1,3 +1,4 @@
+import { mayManageGroup } from "../domain";
 import { useId, useState, type FormEvent } from "react";
 import { BUDGET_PARTS, budgetTotal, isBrazil, RIO_DAY, spentOn, tripDayCount } from "../dailyBudget";
 import { NO_CHANGE_ID } from "../domain";
@@ -20,7 +21,7 @@ export function DailyBudgetCard({ group, expenses }: { group: Group; expenses: E
   const rate = useRate(budget?.currency ?? home, home, today(), foreign);
   if (group.type !== "trip" || group.status === "closed" || (group.endDate && group.endDate < today())) return null;
 
-  const canEdit = session.capabilities.manageAllGroups;
+  const canEdit = mayManageGroup(session, group);
   if (!budget || !total) {
     if (!canEdit) return null;
     return (

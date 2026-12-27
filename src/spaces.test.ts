@@ -14,7 +14,7 @@ import type { AuthorizedSnapshot, MutationCommand, SocialItem, WorkspaceEnvelope
 
 const blob = await vi.hoisted(async () => (await import("./testing/blobFake")).createLedgerFake());
 const redis = await vi.hoisted(async () => (await import("./testing/redisFake")).createRedisFake());
-const auth = vi.hoisted(() => ({ account: "", signedOut: [] as string[], invitations: 0 }));
+const auth = vi.hoisted(() => ({ account: "", signedOut: [] as string[], deleted: [] as string[], invitations: 0, emails: {} as Record<string, string[]>, asked: 0 }));
 vi.mock("@vercel/blob", () => blob.module);
 vi.mock("@vercel/blob/client", () => ({
   handleUpload: async ({ body, onBeforeGenerateToken }: { body: { payload: { pathname: string; clientPayload: string } }; onBeforeGenerateToken: (path: string, payload: string) => Promise<unknown> }) => {
@@ -27,8 +27,10 @@ vi.mock("../api/_lib/auth.js", () => ({
   requireAccountId: async () => auth.account,
   signOutEverywhere: async (id: string) => { auth.signedOut.push(id); },
   accountWithEmail: async () => null,
+  accountEmails: async (id: string) => auth.emails[id] ?? [],
+  deleteSignIn: async (id: string) => { auth.deleted.push(id); },
   clerkClient: () => ({
-    users: { getUser: async () => ({ publicMetadata: { splitwiserPersonId: "me" } }) },
+    users: { getUser: async () => { auth.asked += 1; return { publicMetadata: {} }; } },
     invitations: { getInvitationList: async () => { auth.invitations += 1; return { data: [{ id: "invite-1", emailAddress: "someone@example.test", publicMetadata: { splitwiserPersonId: "person-jules" } }] }; } },
   }),
 }));
@@ -48,6 +50,7 @@ const endpoints: Record<string, Endpoint> = {
   "backups": (await import("../api/backups.js")).default,
   "push": (await import("../api/push.js")).default,
   "assist": (await import("../api/assist.js")).default,
+  "spaces": (await import("../api/spaces.js")).default,
   "receipts/upload": (await import("../api/receipts/upload.js")).default,
   "receipts/[id]": (await import("../api/receipts/[id].js")).default,
 };
@@ -109,6 +112,8 @@ afterAll(async () => {
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   auth.signedOut = [];
+  auth.deleted = [];
+  auth.emails = {};
   auth.invitations = 0;
   redis.memory.values.clear();
   redis.memory.trouble = null;
@@ -175,6 +180,7 @@ describe("two unrelated spaces", () => {
       ["backups", { path: "?copy=now" }],
       ["backups", { path: "?copy=1" }],
       ["push", {}],
+      ...["leave", "invitations", "rename", "invite", "cancelInvitation"].map((action): [string, Ask] => ["spaces", { method: "POST", body: { action, name: "Mine now", personId: "person-sam" } }]),
       ["assist", { method: "POST", body: { question: "receipt", image: Buffer.from([0xff, 0xd8, 0xff, 0]).toString("base64") } }],
       ["receipts/[id]", { path: `/${photoId}` }],
       ["receipts/upload", { method: "POST", body: { type: "blob.generate-client-token", payload: { pathname: receiptPath(second, ALEX, "photo-0009"), clientPayload: JSON.stringify({ receiptId: "photo-0009" }) } } }],
@@ -189,7 +195,7 @@ describe("two unrelated spaces", () => {
     // Kit asks for the first, by name and as an older app would.
     for (const space of ["first", undefined]) {
       for (const [name, request] of attempts(theirs.id, "photo-0002").filter(([name]) => space || !["state", "push"].includes(name))) {
-        expect([name, request.method ?? request.path, (await ask(KIT, name, { ...request, space })).status]).toEqual([name, request.method ?? request.path, 409]);
+        expect([name, request.method ?? request.path, (await ask(KIT, name, { ...request, space })).status]).toEqual([name, request.method ?? request.path, 403]);
       }
     }
     expect(await ledgers()).toEqual(before);
@@ -393,4 +399,224 @@ describe("deleting a space", () => {
     expect([...redis.memory.values.keys()].filter((key) => key.startsWith(`social:space:${second}`))).toEqual([]);
     expect((await query("select 1 from fairshare.deleted_spaces where cleared_at is null")).rows).toEqual([]);
   });
+});
+
+const spaces = (account: string, body?: unknown, space?: string) => ask(account, "spaces", { method: body ? "POST" : "GET", body, space });
+const LEE = "account-lee";
+const invite = async (account = KIT, space: string | undefined = second, personId = "person-sam") => (await spaces(account, { action: "invite", personId }, space)).body as unknown as { token: string; expiresAt: string };
+
+describe("someone who is in no space", () => {
+  it("is told so without the first ledger being read, and can start one when allowed", async () => {
+    // Reading this would fail, so an answer proves that it was not read.
+    await query("update fairshare.spaces set envelope = '{}' where id = 'first'");
+    expect(await ask(LEE, "state")).toMatchObject({ status: 403, body: { code: "no-space" } });
+    expect(await ask(LEE, "state", { space: "first" })).toMatchObject({ status: 403, body: { code: "no-space" } });
+    expect((await spaces(LEE)).body).toEqual({ spaces: [], canStart: true });
+    const { spaceId } = (await spaces(LEE, { action: "start", name: " Lee's ", yourName: "Lee" })).body as unknown as { spaceId: string };
+    expect((await open(LEE)).session).toMatchObject({ spaceId, role: "owner", displayName: "Lee", capabilities: { spaces: true } });
+    expect((await spaces(LEE)).body).toMatchObject({ spaces: [{ id: spaceId, name: "Lee's", role: "owner" }] });
+  });
+
+  it("can start early only with a confirmed address on the list, and the limits still hold", async () => {
+    await setting("new_spaces_open = false");
+    expect((await spaces(LEE, { action: "start", name: "Lee's", yourName: "Lee" })).status).toBe(409);
+    expect((await spaces(ALEX, { action: "limits", open: false, earlyEmails: [" Lee@Example.test "] })).body).toMatchObject({ limits: { open: false, earlyEmails: ["lee@example.test"], accounts: 3, maxAccounts: 10, spaces: 2 } });
+    expect((await spaces(LEE)).body).toEqual({ spaces: [], canStart: false });
+    auth.emails[LEE] = ["lee@example.test"];
+    await setting("max_accounts = 3");
+    expect((await spaces(LEE, { action: "start", name: "Lee's", yourName: "Lee" })).status).toBe(409);
+    await setting("max_accounts = 10");
+    expect((await spaces(LEE)).body).toMatchObject({ canStart: true });
+    expect((await spaces(LEE, { action: "start", name: "Lee's", yourName: "Lee" })).status).toBe(201);
+  });
+
+  it("can't open or close sign-ups, or see how full FairShare is", async () => {
+    for (const account of [KIT, SAM, LEE]) {
+      expect((await spaces(account, { action: "limits", open: true, earlyEmails: [] })).status).toBe(403);
+      expect((await spaces(account)).body).not.toHaveProperty("limits");
+    }
+    expect((await spaces(ALEX, { action: "limits", open: true, earlyEmails: ["nonsense"] })).status).toBe(400);
+  });
+
+  it("can't make and delete spaces without end", async () => {
+    await query("insert into fairshare.deleted_spaces (id, cleared_at) select gen_random_uuid()::text, now() from generate_series(1, 20)");
+    expect((await spaces(LEE, { action: "start", name: "Lee's", yourName: "Lee" })).status).toBe(409);
+  });
+});
+
+describe("invitation links", () => {
+  it("show what they are for, need accepting, and work once", async () => {
+    const { token, expiresAt } = await invite();
+    expect(Date.parse(expiresAt) - Date.now()).toBeGreaterThan(6.9 * 86_400_000);
+    // Looking changes nothing.
+    expect((await spaces(LEE, { action: "look", token })).body).toEqual({ spaceName: "Kit's space", ownerName: "Kit", personName: "Not Sam" });
+    expect((await ask(LEE, "state")).status).toBe(403);
+    expect((await spaces(LEE, { action: "accept", token })).body).toEqual({ spaceId: second });
+    expect((await open(LEE)).session).toMatchObject({ spaceId: second, role: "member", personId: "person-sam" });
+    expect((await spaces("account-other", { action: "accept", token })).status).toBe(404);
+    expect((await spaces(KIT, { action: "invitations" }, second)).body).toEqual({ invitations: [] });
+    // The link itself is nowhere in the database.
+    const everything = JSON.stringify([await ledgers(), (await query("select * from fairshare.invitations")).rows, (await query("select detail::text from fairshare.changes")).rows]);
+    expect(everything).not.toContain(token);
+  });
+
+  it("stop working when replaced, cancelled or expired", async () => {
+    const first = await invite();
+    const next = await invite();
+    expect((await spaces(LEE, { action: "accept", token: first.token })).status).toBe(404);
+    await spaces(KIT, { action: "cancelInvitation", personId: "person-sam" }, second);
+    expect((await spaces(LEE, { action: "accept", token: next.token })).status).toBe(404);
+    const last = await invite();
+    await query("update fairshare.invitations set expires_at = now() - interval '1 second'");
+    for (const action of ["look", "accept"]) expect((await spaces(LEE, { action, token: last.token })).status).toBe(404);
+    for (const token of [undefined, "", "a".repeat(43), { a: 1 }, "'; drop table fairshare.spaces; --"]) expect((await spaces(LEE, { action: "accept", token })).status).toBe(404);
+  });
+
+  it("let one of two people in when both accept at the same moment", async () => {
+    const { token } = await invite();
+    auth.account = LEE;
+    const results = await Promise.all(["account-x", "account-y"].map((account) => import("../api/_lib/workspace.js").then(({ acceptInvitation }) => acceptInvitation(account, token)).then(() => "in", () => "refused")));
+    expect(results.sort()).toEqual(["in", "refused"]);
+    expect((await query("select count(*)::int as n from fairshare.members where space_id = $1 and status = 'active'", [second])).rows[0].n).toBe(2);
+  });
+
+  it("are checked again in the step that saves, whatever was found before it", async () => {
+    const { saveLedger } = await import("../api/_lib/ledgerDatabase.js");
+    const { fingerprintOf } = await import("../api/_lib/workspace.js");
+    const { token } = await invite();
+    const { rows: [{ envelope }] } = await query("select envelope from fairshare.spaces where id = $1", [second]);
+    const before = envelope as unknown as WorkspaceEnvelopeV3;
+    const next = { ...before, revision: before.revision + 1, accountLinks: [...before.accountLinks, { accountId: LEE, personId: "person-sam", role: "member" as const, status: "active" as const, linkedAt: 1 }] };
+    await query("update fairshare.invitations set expires_at = now() - interval '1 second'");
+    await expect(saveLedger(next, before.revision, { kind: "acceptInvitation", personId: "person-sam", at: 1, invitation: fingerprintOf(token) }, second)).rejects.toThrow(/expired/);
+    expect((await ask(LEE, "state")).status).toBe(403);
+  });
+
+  it("can't take the place of someone who joined another way meanwhile", async () => {
+    const { token } = await invite(ALEX, "first", "person-jules");
+    await query("update fairshare.spaces set envelope = jsonb_set(envelope::jsonb, '{accountLinks}', (envelope::jsonb->'accountLinks') || '[{\"accountId\":\"account-jules\",\"personId\":\"person-jules\",\"role\":\"member\",\"status\":\"active\",\"linkedAt\":1}]') where id = 'first'");
+    expect(await spaces(LEE, { action: "accept", token })).toMatchObject({ status: 409, body: { error: expect.stringContaining("already joined") } });
+  });
+
+  it("respect the account limit, and keep working once there is room", async () => {
+    const { token } = await invite();
+    await setting("max_accounts = 3");
+    expect(await spaces(LEE, { action: "accept", token })).toMatchObject({ status: 409, body: { error: expect.stringContaining("no room") } });
+    await setting("max_accounts = 4");
+    expect((await spaces(LEE, { action: "accept", token })).status).toBe(200);
+  });
+
+  it("can't be used by someone already in the space, or made for someone who has joined or by a member", async () => {
+    const { token } = await invite();
+    expect((await spaces(KIT, { action: "accept", token })).status).toBe(409);
+    await spaces(LEE, { action: "accept", token });
+    expect((await spaces(KIT, { action: "invite", personId: "person-sam" }, second)).status).toBe(409);
+    expect((await spaces(KIT, { action: "invite", personId: "me" }, second)).status).toBe(409);
+    expect((await spaces(KIT, { action: "invite", personId: "nobody" }, second)).status).toBe(404);
+    expect((await spaces(LEE, { action: "invite", personId: "me" }, second)).status).toBe(403);
+  });
+
+  it("work for the first space too, and bring back someone whose access was removed", async () => {
+    await ask(ALEX, "invitations", { method: "DELETE", body: { personId: "person-sam" } });
+    expect((await ask(SAM, "state")).status).toBe(403);
+    const { token } = await invite(ALEX, "first");
+    expect((await spaces(SAM, { action: "accept", token })).body).toEqual({ spaceId: "first" });
+    expect((await open(SAM)).session.personId).toBe("person-sam");
+  });
+});
+
+describe("members", () => {
+  const person = (id: string, extra = {}) => ({ type: "addPerson", person: { id, name: id, color: "#123456", ...extra } });
+  const trip = (id: string, memberIds: string[], extra = {}) => ({ type: "addGroup", group: { id, name: id, type: "trip", memberIds, createdAt: 1, simplifyDebts: true, ...extra } });
+
+  it("can add people and groups, and see only what is theirs", async () => {
+    // Nothing they claim about the new person's account is believed.
+    expect((await send(SAM, person("person-new", { claimed: true, addedBy: "me", payPal: "thief" }))).status).toBe(200);
+    expect((await open(SAM)).state.people.find((item) => item.id === "person-new")).toEqual({ id: "person-new", name: "person-new", color: "#123456", addedBy: "person-sam" });
+    expect((await send(SAM, trip("sams-trip", ["person-sam", "person-new"], { createdBy: "me" }))).status).toBe(200);
+    expect((await open(SAM)).state.groups.find((item) => item.id === "sams-trip")?.createdBy).toBe("person-sam");
+    expect((await open(ALEX)).state.groups.some((item) => item.id === "sams-trip")).toBe(true);
+  });
+
+  it("can't make groups without themselves or with people they can't see", async () => {
+    await send(ALEX, person("person-hidden"));
+    expect((await open(SAM)).state.people.some((item) => item.id === "person-hidden")).toBe(false);
+    expect((await send(SAM, trip("a", ["person-sam", "person-hidden"]))).status).toBe(403);
+    expect((await send(SAM, trip("b", ["me", "person-jules"]))).status).toBe(400);
+  });
+
+  it("can change and close a group they made, and no other", async () => {
+    await send(SAM, person("person-new"));
+    await send(SAM, trip("sams-trip", ["person-sam", "person-new"]));
+    const edit = async (id: string, extra = {}) => {
+      const { revision, state } = await open(SAM);
+      const item = state.groups.find((entry) => entry.id === id) ?? { ...state.groups[0], id };
+      return (await ask(SAM, "mutations", { method: "POST", body: change({ type: "updateGroup", group: { ...item, name: "Renamed", ...extra } }, { baseRevision: revision, basedOnChangeId: item.lastChangeId ?? "none" }) })).status;
+    };
+    expect(await edit("sams-trip")).toBe(200);
+    expect(await edit("sams-trip", { memberIds: ["person-sam", "person-jules"] })).toBe(200);
+    expect(await edit("group-coast")).toBe(403);
+    // Not visible to Sam, so it is as if it did not exist.
+    expect(await edit("group-city")).toBe(404);
+    const status = async (groupId: string) => (await ask(SAM, "mutations", { method: "POST", body: change({ type: "setTripStatus", groupId, status: "closed" }, { baseRevision: (await open(SAM)).revision }) })).status;
+    expect(await status("sams-trip")).toBe(200);
+    expect(await status("group-coast")).toBe(403);
+    expect((await ask(SAM, "mutations", { method: "POST", body: change({ type: "deleteGroup", groupId: "sams-trip" }, { baseRevision: (await open(SAM)).revision }) })).status).toBe(403);
+  });
+});
+
+describe("leaving", () => {
+  it("ends someone's access and keeps their costs", async () => {
+    const { token } = await invite();
+    await spaces(LEE, { action: "accept", token });
+    await send(LEE, cost("lees-dinner"), second);
+    expect((await spaces(LEE, { action: "leave" }, second)).status).toBe(200);
+    expect((await ask(LEE, "state", { space: second })).status).toBe(403);
+    const { state } = await open(KIT);
+    expect(state.expenses.map((item) => item.id)).toEqual(["lees-dinner"]);
+    expect(state.people.find((item) => item.id === "person-sam")?.claimed).toBe(false);
+    // The owner can't walk away from a space and leave nobody in charge.
+    expect((await spaces(KIT, { action: "leave" }, second)).status).toBe(409);
+  });
+
+  it("deletes an account with its own spaces, and only its place in others", async () => {
+    const { token } = await invite(ALEX, "first", "person-jules");
+    await spaces(KIT, { action: "accept", token });
+    await say(KIT, "from Kit", second);
+    await ask(KIT, "social", { method: "POST", body: { action: "read", groupId: "group-coast", cursor: 1 }, space: "first" });
+    expect((await ask(KIT, "spaces", { method: "DELETE", body: { delete: "account" } })).body).toEqual({ cleared: true });
+    expect(auth.deleted).toEqual([KIT]);
+    expect((await ledgers()).map((row) => row.id)).toEqual(["first"]);
+    // No trace of the account itself, anywhere.
+    const left = JSON.stringify([(await ledgers())[0].ledger, (await query("select * from fairshare.members")).rows, (await query("select detail::text, person_id from fairshare.changes")).rows, [...redis.memory.values.entries()], [...blob.memory.files.keys()]]);
+    expect(left).not.toContain(KIT);
+    expect((await open(ALEX)).state.people.some((item) => item.id === "person-jules")).toBe(true);
+  });
+
+  it("never deletes the account that runs the app, or the first space", async () => {
+    expect((await ask(ALEX, "spaces", { method: "DELETE", body: { delete: "account" } })).status).toBe(409);
+    expect((await ask(ALEX, "spaces", { method: "DELETE", body: { delete: "space" } })).status).toBe(400);
+    expect((await ask(ALEX, "spaces", { method: "DELETE", body: { delete: "space" }, space: second })).status).toBe(403);
+    expect((await ledgers())).toHaveLength(2);
+    expect(auth.deleted).toEqual([]);
+  });
+
+  it("refuses to delete the account that runs the app even when it owns no first space", async () => {
+    vi.stubEnv("SPLITWISER_OWNER_USER_ID", SAM);
+    expect((await ask(SAM, "spaces", { method: "DELETE", body: { delete: "account" } })).status).toBe(409);
+    expect(auth.deleted).toEqual([]);
+  });
+
+  it("deletes a space on its owner's word", async () => {
+    expect((await ask(KIT, "spaces", { method: "DELETE", body: { delete: "space" }, space: second })).body).toEqual({ cleared: true });
+    expect(await ask(KIT, "state")).toMatchObject({ status: 403, body: { code: "no-space" } });
+  });
+});
+
+it("offers none of this while the ledger is a file", async () => {
+  vi.stubEnv("LEDGER_STORE", "");
+  expect((await spaces(ALEX)).body).toEqual({ spaces: [], canStart: false });
+  for (const action of ["start", "invite", "accept", "look", "limits", "leave"]) expect((await spaces(ALEX, { action })).status).toBe(409);
+  expect((await ask(ALEX, "spaces", { method: "DELETE", body: { delete: "account" } })).status).toBe(409);
+  expect((await open(ALEX)).session.capabilities.spaces).toBeUndefined();
 });

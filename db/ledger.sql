@@ -10,8 +10,11 @@ create table if not exists fairshare.settings (
   max_spaces integer not null default 10,
   max_spaces_each integer not null default 2,
   -- Nobody can start a space until this is turned on.
-  new_spaces_open boolean not null default false
+  new_spaces_open boolean not null default false,
+  -- Email addresses, in lower case, that may start one before then.
+  early_emails text[] not null default '{}'
 );
+alter table fairshare.settings add column if not exists early_emails text[] not null default '{}';
 insert into fairshare.settings default values on conflict do nothing;
 
 -- One private ledger each. `json` keeps it exactly as it was written.
@@ -61,6 +64,17 @@ create table if not exists fairshare.changes (
 );
 create index if not exists changes_by_time on fairshare.changes (space_id, at);
 
+-- Links that let someone take a person's place in a space. One each: a new one
+-- replaces the last, and using one removes it. Only a fingerprint is kept, so
+-- nobody can read a working link here.
+create table if not exists fairshare.invitations (
+  space_id text not null references fairshare.spaces (id) on delete cascade,
+  person_id text not null,
+  fingerprint text not null unique check (fingerprint ~ '^[0-9a-f]{64}$'),
+  expires_at timestamptz not null,
+  primary key (space_id, person_id)
+);
+
 -- Spaces whose photos and chat may still need clearing away.
 create table if not exists fairshare.deleted_spaces (
   id text primary key,
@@ -73,6 +87,7 @@ alter table fairshare.settings enable row level security;
 alter table fairshare.spaces enable row level security;
 alter table fairshare.members enable row level security;
 alter table fairshare.changes enable row level security;
+alter table fairshare.invitations enable row level security;
 alter table fairshare.deleted_spaces enable row level security;
 
 -- History is never edited, and goes only when its whole space does.
@@ -91,7 +106,11 @@ create or replace trigger keep_all_history before truncate on fairshare.changes
 -- False when someone else saved first. `previous` is null for a new space.
 create or replace function fairshare.save(
   space text, previous integer, next integer, ledger json, links json, photo_bytes bigint,
-  change text, change_kind text, person text, change_time bigint, change_detail json, space_name text default null
+  change text, change_kind text, person text, change_time bigint, change_detail json, space_name text default null,
+  -- For someone joining: the fingerprint of the invitation they accepted.
+  invitation text default null,
+  -- For a new space: the server found this person's email address in early_emails.
+  is_early boolean default false
 ) returns boolean language plpgsql set search_path = '' as $$
 declare
   was fairshare.spaces;
@@ -118,6 +137,12 @@ begin
       raise exception 'A lot was saved here in a short time, so this will be sent later. It is safe on this device.' using errcode = 'FS503';
     end if;
     update fairshare.spaces s set revision = next, envelope = ledger where s.id = space;
+  end if;
+  if invitation is not null then
+    delete from fairshare.invitations i where i.space_id = space and i.fingerprint = invitation and i.expires_at > now();
+    if not found then
+      raise exception 'This invitation was used or cancelled, or it has expired. Ask for a new one.' using errcode = 'FS409';
+    end if;
   end if;
   if previous is null and size > was.max_ledger_bytes then
     raise exception 'This ledger is too large.' using errcode = 'FS413';
@@ -150,7 +175,9 @@ begin
     raise exception 'FairShare has no room for more people right now.' using errcode = 'FS409';
   end if;
   if previous is null and space <> 'first' then
-    if not allowed.new_spaces_open or (select count(*) from fairshare.spaces) > allowed.max_spaces then
+    -- Clearing a deleted space uses the shared storage allowance, so they can't be made and deleted without end.
+    if not (allowed.new_spaces_open or is_early) or (select count(*) from fairshare.spaces) > allowed.max_spaces
+      or (select count(*) from fairshare.deleted_spaces d where d.deleted_at > now() - interval '30 days') >= 2 * allowed.max_spaces then
       raise exception 'New spaces are not open right now.' using errcode = 'FS409';
     end if;
     if exists (select 1 from fairshare.members mine join fairshare.members m on m.account_id = mine.account_id and m.role = 'owner' and m.status = 'active'

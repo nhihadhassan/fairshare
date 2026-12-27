@@ -23,7 +23,7 @@ function title(label: string): string {
 }
 
 export function resolveRouteTitle(pathname: string, context: RouteTitleContext): string {
-  if (pathname === "/join" || pathname.startsWith("/join/")) return title("Invitation");
+  if (pathname === "/invite" || pathname === "/join" || pathname.startsWith("/join/")) return title("Invitation");
   if (!PRODUCT_ROUTE_PATHS.some((pattern) => matchPath({ path: pattern, end: true }, pathname))) {
     return title("Page not found");
   }

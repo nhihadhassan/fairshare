@@ -143,11 +143,11 @@ describe("workspace authorization", () => {
     expect(snapshot.state.people.map((person) => person.id)).toContain("person-jules");
   });
 
-  it("denies member administration and reconciliation", () => {
+  it("keeps deleting groups and reconciliation for the owner", () => {
     const source = envelope();
     const session = sessionFor(source, "account-sam");
     for (const mutation of [
-      { type: "addPerson" as const, person: { id: "new", name: "New", color: "#000" } },
+      { type: "deleteGroup" as const, groupId: "group-coast" },
       { type: "updateReconciliation" as const, reconciliation: source.state.reconciliation },
     ]) {
       expect(() => authorizeMutation(source, session, command(mutation))).toThrowError(/owner/i);

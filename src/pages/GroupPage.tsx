@@ -1,3 +1,4 @@
+import { mayManageGroup } from "../domain";
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useParams } from "react-router-dom";
 import { useStore } from "../store";
@@ -211,7 +212,7 @@ export function GroupPage() {
           })}
         </div>
 
-        {session.capabilities.manageAllGroups && <div className="rail-card">
+        {mayManageGroup(session, group) && <div className="rail-card">
           <h2>Group settings</h2>
           <GroupSettings group={group} />
         </div>}

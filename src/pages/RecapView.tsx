@@ -13,7 +13,7 @@ import { tripDates } from "../utils/dates";
 const COLORS = Object.values(SCENE_COLOR);
 
 export function RecapView({ group }: { group: Group }) {
-  const { state, currentPersonId, session } = useStore();
+  const { state, currentPersonId } = useStore();
   const [amounts, setAmounts] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -58,7 +58,7 @@ export function RecapView({ group }: { group: Group }) {
       )}
       {saved.length > 0 && (
         <div className="recap-again">
-          {session.capabilities.manageAllGroups && <button type="button" className="btn btn-primary" onClick={() => setAgain(true)}>Plan another trip from this one</button>}
+          <button type="button" className="btn btn-primary" onClick={() => setAgain(true)}>Plan another trip from this one</button>
           {saved.some((item) => item.kind === "place") && <button type="button" className="btn btn-secondary" onClick={() => void navigator.clipboard.writeText(placesAsText(group.name, saved)).then(() => setCopied(true), () => setError("The list could not be copied."))}>{copied ? "Copied" : "Copy the places for a friend"}</button>}
           <p className="quick-hint">Only places and to-dos. Never costs, dates, addresses of stays, or who went.</p>
         </div>

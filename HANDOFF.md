@@ -10,7 +10,7 @@ The source tree contains synthetic fixtures only. Real production state must ent
 
 - All money and split totals are integer cents.
 - Paid totals and owed totals each equal the expense amount.
-- Members receive only their groups and never reconciliation or other identity links.
+- Members receive only their groups, and people they added, and never reconciliation or other identity links.
 - Closed groups are read-only while lifecycle history remains preserved.
 - A cost entered in another currency keeps both amounts. It is split in the original currency first; home-currency cents then follow by largest remainder. The server checks that the rate gives exactly the home total and that every share is within one cent of its proportion.
 - Editing a foreign cost keeps its saved rate until someone asks for another. "My card charged" stores the rate that gives exactly the charged amount.
@@ -93,11 +93,18 @@ Ready but not used. The ledger is still one private file. `LEDGER_STORE=postgres
 
 ### Spaces
 
-With the database on, each group of people can have a ledger of its own, called a space. Today's ledger becomes the one called `first`. There is no screen for making or switching spaces yet, and `fairshare.settings.new_spaces_open` stays `false` until there is.
+With the database on, each group of people can have a ledger of its own, called a space. Today's ledger becomes the one called `first`. The screens for spaces show only then (`capabilities.spaces`). `api/spaces.ts` answers them. It is the twelfth function, and Vercel's free plan allows no more: add new requests to an existing one.
 
 - A request names its space in the `X-FairShare-Space` header. Naming one gives no access: `resolveWorkspaceSession` is the one door, and it goes by the space's own list of accounts. A missing header means `first`, because older apps send none and only know that one. Only `/api/state` and `/api/push` accept no header as "whichever is mine".
 - `SPLITWISER_OWNER_USER_ID` opens `first` and nothing else. Whoever runs the app cannot open other people's spaces in it. Anyone with the database password still can, so keep that private.
 - `first` keeps the storage addresses it always had. Everything else goes under `private/spaces/<id>/` in Blob, `space:<id>:` in Redis and `<account>@<id>` on the phone. Use `src/space.ts`, `socialKey` and `isReceiptPath`; never build one of these by hand.
+- Who may start a space is set in the app: **Spaces and account**, on the account in `SPLITWISER_OWNER_USER_ID`. `new_spaces_open` lets anyone in while there is room, and `early_emails` lets those confirmed addresses in before that. Never put real addresses in the code. The limits of 10 accounts and 10 spaces always hold.
+- An account in no space gets 403 with the code `no-space` and sees `Welcome`. That answer never reads a ledger, so strangers can't use up what the database may send.
+- An invitation is a random secret after the `#` in `/invite#…`, which browsers never send. Only its SHA-256 is stored. `takeInvitation` moves it into this tab's session storage before anything else runs. `fairshare.save` uses it up in the same step as the person joins. One link per person at a time, for seven days.
+- Members can add people and groups, and change or close groups they made (`mayManageGroup`). Whoever added someone can always see them (`addedBy`). Deleting a group stays with the owner.
+- Deleting an account deletes the spaces it owns, takes its link, email and PayPal name out of the others, and deletes the Clerk user last, so it can be tried again. The account in `SPLITWISER_OWNER_USER_ID` and the owner of `first` are refused.
+- `?demo-account` in a development build opens a pretend account whose requests the browser tests answer (`e2e/spaces.e2e.ts`). It is left out of production builds.
+- Before opening: Clerk's sign-up mode must allow people nobody invited by email, or a link leads to a form they can't finish.
 - Ledgers are written only by `fairshare.save`, which also keeps `fairshare.members` in step and holds everyone, owners included, to the limits in `fairshare.spaces` and `fairshare.settings`. A refusal with SQLSTATE `FS503` stays queued on the phone.
 - `fairshare.delete_space` is the only way history goes. `deleteSpace` then clears photos, backups and chat, and retries what it could not clear the next time a space is deleted.
 - Later spaces have daily backups and no reading with Google, which the person running the app pays for.

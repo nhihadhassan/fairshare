@@ -1,12 +1,12 @@
 import type { Pool } from "pg";
 import { FIRST_SPACE } from "../../src/space.js";
-import type { AccountRole, MutationCommand, WorkspaceEnvelopeV3 } from "../../src/types.js";
+import type { AccountRole, AppLimits, MutationCommand, WorkspaceEnvelopeV3 } from "../../src/types.js";
 import { HttpError } from "./http.js";
 
 export type Query = (sql: string, values?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }>;
 
 /** What a save did, for the history. */
-export type LedgerChange = { kind: string; personId: string; at: number; command?: MutationCommand };
+export type LedgerChange = { kind: string; personId: string; at: number; command?: MutationCommand; /** The fingerprint of the invitation being accepted. */ invitation?: string; /** This person may start a space before they are open to everyone. */ early?: boolean };
 
 /** Someone else saved first: read again and retry. */
 export class LedgerChangedError extends Error {}
@@ -53,9 +53,9 @@ export async function saveLedger(envelope: WorkspaceEnvelopeV3, previousRevision
   const save = query ?? await connected();
   let saved: unknown;
   try {
-    const { rows } = await save("select fairshare.save($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) as saved", [
+    const { rows } = await save("select fairshare.save($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) as saved", [
       spaceId, previousRevision, envelope.revision, JSON.stringify(envelope), JSON.stringify(envelope.accountLinks), envelope.receiptUsageBytes,
-      change.command?.id ?? null, change.kind, change.personId, change.at, JSON.stringify(change.command ?? (previousRevision === null ? envelope : {})), name,
+      change.command?.id ?? null, change.kind, change.personId, change.at, JSON.stringify(change.command ?? (previousRevision === null ? envelope : {})), name, change.invitation ?? null, change.early ?? false,
     ]);
     saved = rows[0]?.saved;
   } catch (error) {
@@ -80,4 +80,50 @@ export async function unclearedSpaces(query?: Query): Promise<string[]> {
 
 export async function markCleared(spaceId: string, query?: Query): Promise<void> {
   await (query ?? await connected())("update fairshare.deleted_spaces set cleared_at = now() where id = $1", [spaceId]);
+}
+
+export async function renameLedger(spaceId: string, name: string, query?: Query): Promise<void> {
+  await (query ?? await connected())("update fairshare.spaces set name = $2 where id = $1", [spaceId, name]);
+}
+
+/** Replaces any earlier invitation for the same person. */
+export async function saveInvitation(spaceId: string, personId: string, fingerprint: string, days: number, query?: Query): Promise<string> {
+  const { rows } = await (query ?? await connected())(
+    `insert into fairshare.invitations (space_id, person_id, fingerprint, expires_at) values ($1, $2, $3, now() + make_interval(days => $4))
+     on conflict (space_id, person_id) do update set fingerprint = excluded.fingerprint, expires_at = excluded.expires_at returning expires_at`,
+    [spaceId, personId, fingerprint, days],
+  );
+  return new Date(rows[0].expires_at as string).toISOString();
+}
+
+export async function invitationsOf(spaceId: string, query?: Query): Promise<Array<{ personId: string; expiresAt: string }>> {
+  const { rows } = await (query ?? await connected())("select person_id, expires_at from fairshare.invitations where space_id = $1 and expires_at > now()", [spaceId]);
+  return rows.map((row) => ({ personId: String(row.person_id), expiresAt: new Date(row.expires_at as string).toISOString() }));
+}
+
+/** Who an invitation is for, while it still works. */
+export async function findInvitation(fingerprint: string, query?: Query): Promise<{ spaceId: string; spaceName: string; personId: string } | null> {
+  const { rows } = await (query ?? await connected())(
+    "select i.space_id, s.name, i.person_id from fairshare.invitations i join fairshare.spaces s on s.id = i.space_id where i.fingerprint = $1 and i.expires_at > now()",
+    [fingerprint],
+  );
+  return rows[0] ? { spaceId: String(rows[0].space_id), spaceName: String(rows[0].name), personId: String(rows[0].person_id) } : null;
+}
+
+export async function cancelInvitation(spaceId: string, personId: string, query?: Query): Promise<void> {
+  await (query ?? await connected())("delete from fairshare.invitations where space_id = $1 and person_id = $2", [spaceId, personId]);
+}
+
+export async function appLimits(query?: Query): Promise<AppLimits> {
+  const { rows } = await (query ?? await connected())(
+    `select max_accounts, max_spaces, new_spaces_open, early_emails,
+       (select count(distinct account_id)::int from fairshare.members where status = 'active') as accounts, (select count(*)::int from fairshare.spaces) as spaces
+     from fairshare.settings`,
+  );
+  const row = rows[0] as { max_accounts: number; max_spaces: number; new_spaces_open: boolean; early_emails: string[]; accounts: number; spaces: number };
+  return { accounts: row.accounts, maxAccounts: row.max_accounts, spaces: row.spaces, maxSpaces: row.max_spaces, open: row.new_spaces_open, earlyEmails: row.early_emails };
+}
+
+export async function setAppLimits(open: boolean, earlyEmails: string[], query?: Query): Promise<void> {
+  await (query ?? await connected())("update fairshare.settings set new_spaces_open = $1, early_emails = $2", [open, earlyEmails]);
 }

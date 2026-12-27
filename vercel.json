@@ -36,6 +36,7 @@
     { "source": "/share", "destination": "/index.html" },
     { "source": "/settlements", "destination": "/index.html" },
     { "source": "/reconciliation", "destination": "/index.html" },
+    { "source": "/invite", "destination": "/index.html" },
     { "source": "/join", "destination": "/index.html" },
     { "source": "/join/:path*", "destination": "/index.html" }
   ]

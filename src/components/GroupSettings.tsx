@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useStore } from "../store";
 import type { Group } from "../types";
-import { ConfirmDialog, TextPromptDialog } from "./Dialog";
+import { mayManageGroup } from "../domain";
+import { ConfirmDialog, TextPromptDialog, TypeToConfirmDialog } from "./Dialog";
 import { GroupModal } from "./GroupModal";
-import { Modal } from "./Modal";
 
 type LifecycleDialog =
   | { type: "delete" | "close" | "reopen" }
@@ -18,7 +18,8 @@ export function GroupSettings({ group }: { group: Group }) {
   const [editingGroup, setEditingGroup] = useState(false);
   const [lifecycleError, setLifecycleError] = useState("");
   const [lifecycleDialog, setLifecycleDialog] = useState<LifecycleDialog>(null);
-  if (!session.capabilities.manageAllGroups) return null;
+  if (!mayManageGroup(session, group)) return null;
+  const word = group.type === "trip" ? "trip" : "group";
   const expenseCount = state.expenses.filter((expense) => expense.groupId === group.id).length;
   const settlementCount = state.settlements.filter((settlement) => settlement.groupId === group.id).length;
 
@@ -74,17 +75,17 @@ export function GroupSettings({ group }: { group: Group }) {
             ? `Reopen ${group.type === "trip" ? "trip" : "group"}`
             : `Close ${group.type === "trip" ? "trip" : "group"}`}
         </button>
-        <button className="btn-link-danger" onClick={() => setLifecycleDialog({ type: "delete" })}>
+        {session.capabilities.manageAllGroups && <button className="btn-link-danger" onClick={() => setLifecycleDialog({ type: "delete" })}>
           Delete group
-        </button>
+        </button>}
       </div>
       {editingGroup && <GroupModal group={group} onClose={() => setEditingGroup(false)} />}
       {lifecycleDialog?.type === "delete" && (
-        <DeleteGroupDialog
-          name={group.name}
-          type={group.type === "trip" ? "trip" : "group"}
-          expenseCount={expenseCount}
-          settlementCount={settlementCount}
+        <TypeToConfirmDialog
+          title={`Permanently delete ${word}?`}
+          description={`This permanently deletes “${group.name}”, its ${expenseCount} expense${expenseCount === 1 ? "" : "s"}, ${settlementCount} payment${settlementCount === 1 ? "" : "s"}, and reconciliation links to those expenses. This cannot be undone. Close the ${word} to keep its history.`}
+          word={group.name}
+          confirmLabel={`Permanently delete ${word}`}
           onCancel={() => setLifecycleDialog(null)}
           onConfirm={deleteGroup}
         />
@@ -124,47 +125,5 @@ export function GroupSettings({ group }: { group: Group }) {
         />
       )}
     </>
-  );
-}
-
-function DeleteGroupDialog({
-  name,
-  type,
-  expenseCount,
-  settlementCount,
-  onCancel,
-  onConfirm,
-}: {
-  name: string;
-  type: "trip" | "group";
-  expenseCount: number;
-  settlementCount: number;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const [confirmation, setConfirmation] = useState("");
-  const confirmationInput = useRef<HTMLInputElement>(null);
-  const title = `Permanently delete ${type}?`;
-  return (
-    <Modal
-      title={title}
-      description={`This permanently deletes “${name}”, its ${expenseCount} expense${expenseCount === 1 ? "" : "s"}, ${settlementCount} payment${settlementCount === 1 ? "" : "s"}, and reconciliation links to those expenses. This cannot be undone. Close the ${type} to keep its history.`}
-      tone="danger"
-      onClose={onCancel}
-      initialFocusRef={confirmationInput}
-      footer={(
-        <>
-          <button className="btn btn-secondary" type="button" onClick={onCancel}>Cancel</button>
-          <button className="btn btn-danger" type="button" onClick={onConfirm} disabled={confirmation !== name}>
-            Permanently delete {type}
-          </button>
-        </>
-      )}
-    >
-      <label className="field">
-        <span>Type <strong>{name}</strong> to confirm</span>
-        <input ref={confirmationInput} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" />
-      </label>
-    </Modal>
   );
 }

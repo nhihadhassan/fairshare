@@ -10,6 +10,7 @@ import type {
   Person,
   Settlement,
   TripItem,
+  SessionProfile,
 } from "./types.js";
 import {
   removeExpenseFromReconciliation,
@@ -191,6 +192,17 @@ function withoutPayPal({ payPal: _theirs, ...person }: Person): Person {
   return person;
 }
 
+/** Someone new has no account yet, whatever the change says. */
+function withoutAccount(person: Person): Person {
+  const { claimed: _no, ...rest } = withoutPayPal(person);
+  return rest;
+}
+
+/** The owner can change any group. Anyone else, only one they made and are still in. */
+export function mayManageGroup(session: Pick<SessionProfile, "role" | "personId">, group: Pick<Group, "createdBy" | "memberIds"> | undefined): boolean {
+  return session.role === "owner" || Boolean(group && group.createdBy === session.personId && group.memberIds.includes(session.personId));
+}
+
 /** Whoever was paid and says so needs no second step. Someone without an account cannot be asked. */
 function receivedAtFirst(state: AppState, { toId }: Settlement, actorPersonId: string): boolean | undefined {
   if (toId === actorPersonId) return true;
@@ -306,7 +318,7 @@ export function applyFinancialMutation(
   switch (mutation.type) {
     case "addPerson":
       if (state.people.some((person) => person.id === mutation.person.id)) return state;
-      next = { ...state, people: [...state.people, withoutPayPal(mutation.person)] };
+      next = { ...state, people: [...state.people, { ...withoutAccount(mutation.person), addedBy: actorPersonId }] };
       break;
     case "addGroup":
       if (state.groups.some((group) => group.id === mutation.group.id)) return state;

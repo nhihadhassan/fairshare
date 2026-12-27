@@ -1,13 +1,14 @@
+import { createHash } from "node:crypto";
 import { BlobPreconditionFailedError, del, get, head, put } from "@vercel/blob";
 import type { AccountLink, MutationCommand, ReceiptAttachment, WorkspaceEnvelopeV3 } from "../../src/types.js";
-import { applyFinancialMutation, changeIdOf, kindOf, receiptAfterEdit } from "../../src/domain.js";
+import { applyFinancialMutation, changeIdOf, kindOf, mayManageGroup, receiptAfterEdit } from "../../src/domain.js";
 import { authorizeMutation, sessionFor } from "./authorization.js";
 import { FIRST_SPACE, isSpaceId, receiptPath } from "../../src/space.js";
 import { clerkClient } from "./auth.js";
 import { keepBackup } from "./backups.js";
 import { announceRevision, spendMemberWrites, spendWrites } from "./freshness.js";
 import { HttpError } from "./http.js";
-import { type LedgerChange, LedgerChangedError, readLedger, saveLedger, spacesOf, usesDatabase } from "./ledgerDatabase.js";
+import { findInvitation, type LedgerChange, LedgerChangedError, readLedger, saveLedger, spacesOf, usesDatabase } from "./ledgerDatabase.js";
 import { isReceiptPath } from "./receiptPaths.js";
 import { validateMutation } from "./validation.js";
 
@@ -188,7 +189,17 @@ async function invitedPersonId(accountId: string): Promise<string | null> {
 
 /** The one door into a ledger: every request passes here before it sees or changes anything. Without a space, opens the account's own. */
 export async function resolveWorkspaceSession(accountId: string, named?: string): Promise<StoredWorkspace & { session: ReturnType<typeof sessionFor> }> {
-  const spaceId = named ?? (usesDatabase() ? (await spacesOf(accountId))[0]?.id : undefined) ?? FIRST_SPACE;
+  const mine = usesDatabase() ? await spacesOf(accountId) : undefined;
+  const spaceId = named ?? mine?.[0]?.id ?? FIRST_SPACE;
+  /** With separate spaces, someone who is in none is not turned away: they can start or join one. */
+  const code = mine?.length === 0 ? "no-space" as const : undefined;
+  if (mine && !mine.some((space) => space.id === spaceId)) {
+    if (spaceId !== FIRST_SPACE) throw code ? new HttpError(403, "You are not in a space any more.", code) : noAccess();
+    // Answered without reading the ledger, so strangers can't use up what the database may send.
+    if (accountId !== process.env.SPLITWISER_OWNER_USER_ID?.trim() && !await invitedPersonId(accountId)) {
+      throw code ? new HttpError(403, "You are not in a space yet.", code) : noAccess();
+    }
+  }
   for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
     const stored = await readWorkspace(spaceId);
     try {
@@ -200,14 +211,14 @@ export async function resolveWorkspaceSession(accountId: string, named?: string)
     if (spaceId !== FIRST_SPACE) throw noAccess();
 
     if (stored.envelope.accountLinks.some((link) => link.accountId === accountId && link.status === "disabled")) {
-      throw new HttpError(403, "This account no longer has access to FairShare.");
+      throw new HttpError(403, "This account no longer has access to FairShare.", code);
     }
     const ownerAccountId = process.env.SPLITWISER_OWNER_USER_ID?.trim();
     const personId = accountId === ownerAccountId
       ? stored.envelope.ownerPersonId
       : await invitedPersonId(accountId);
     if (!personId || !stored.envelope.state.people.some((person) => person.id === personId)) {
-      throw new HttpError(403, "This sign-in has not been invited yet. Ask the person who runs your group to invite the email address you signed in with, or sign out and use another one.");
+      throw new HttpError(403, "This sign-in has not been invited yet. Ask the person who runs your group to invite the email address you signed in with, or sign out and use another one.", code);
     }
     if (stored.envelope.accountLinks.some((link) => link.personId === personId && link.status === "active")) {
       throw new HttpError(409, "This person has already been claimed by another account.");
@@ -233,12 +244,22 @@ export async function resolveWorkspaceSession(accountId: string, named?: string)
   throw new HttpError(409, "The workspace changed while linking this account. Please try again.", "busy");
 }
 
-/** Saves a change to who can sign in. Only the owner can make one, and never to their own access. */
-async function changeAccess(ownerAccount: string, spaceId: string, personId: string, kind: "removeAccess" | "connectAccount", change: (links: AccountLink[]) => AccountLink[]): Promise<void> {
+type AccessChange = {
+  kind: "removeAccess" | "connectAccount" | "acceptInvitation" | "leave";
+  personId: string;
+  invitation?: string;
+  /** Opens the ledger after checking that this person may make the change. */
+  open: () => Promise<StoredWorkspace>;
+  change: (links: AccountLink[]) => AccountLink[];
+  /** Also drops what others don't need to work out who owes what. */
+  forget?: boolean;
+};
+
+/** The only way who can sign in changes. Never the owner's own access. */
+async function saveAccess({ kind, personId, invitation, open, change, forget }: AccessChange): Promise<void> {
   for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
-    const stored = await resolveWorkspaceSession(ownerAccount, spaceId);
-    const { envelope, session } = stored;
-    if (!session.capabilities.manageInvites) throw new HttpError(403, "Only the owner can change who has access.");
+    const stored = await open();
+    const { envelope } = stored;
     if (personId === envelope.ownerPersonId) throw new HttpError(409, "The owner's own access can't be changed here.");
     if (!envelope.state.people.some((person) => person.id === personId)) throw new HttpError(404, "Person was not found.");
     const accountLinks = change(envelope.accountLinks);
@@ -248,15 +269,65 @@ async function changeAccess(ownerAccount: string, spaceId: string, personId: str
       revision: envelope.revision + 1,
       updatedAt: new Date().toISOString(),
       accountLinks,
-      state: { ...envelope.state, people: envelope.state.people.map((person) => person.id === personId ? { ...person, claimed } : person) },
+      state: { ...envelope.state, people: envelope.state.people.map((person) => person.id === personId ? { ...person, ...(forget && { email: undefined, payPal: undefined, avatarUrl: undefined }), claimed } : person) },
     };
     try {
-      return await writeWorkspace(next, stored, { kind, personId, at: Date.now() });
+      return await writeWorkspace(next, stored, { kind, personId, at: Date.now(), invitation });
     } catch (error) {
       if (!cameSecond(error)) throw error;
     }
   }
   throw new HttpError(409, "The workspace changed at the same time. Please try again.", "busy");
+}
+
+/** Only the owner can change someone else's access. */
+const changeAccess = (ownerAccount: string, spaceId: string, personId: string, kind: "removeAccess" | "connectAccount", change: AccessChange["change"]) => saveAccess({
+  kind, personId, change,
+  open: async () => {
+    const stored = await resolveWorkspaceSession(ownerAccount, spaceId);
+    if (!stored.session.capabilities.manageInvites) throw new HttpError(403, "Only the owner can change who has access.");
+    return stored;
+  },
+});
+
+/** What is stored in place of an invitation's link. */
+export const fingerprintOf = (token: string) => createHash("sha256").update(token).digest("hex");
+
+const invitationFor = async (token: unknown) => {
+  const found = typeof token === "string" && /^[\w-]{43}$/.test(token) ? await findInvitation(fingerprintOf(token)) : null;
+  if (!found) throw new HttpError(404, "This invitation was used or cancelled, or it has expired. Ask for a new one.");
+  return found;
+};
+
+/** What someone sees before they decide to join. Holding the link is what allows it. */
+export async function lookAtInvitation(token: unknown) {
+  const { spaceId, spaceName, personId } = await invitationFor(token);
+  const { envelope } = await readWorkspace(spaceId);
+  const nameOf = (id: string) => envelope.state.people.find((person) => person.id === id)?.name ?? "Someone";
+  return { spaceName, ownerName: nameOf(envelope.ownerPersonId), personName: nameOf(personId) };
+}
+
+/** Joins as the person the invitation is for. It is used up in the same step, so it works once. */
+export async function acceptInvitation(accountId: string, token: unknown): Promise<string> {
+  const { spaceId, personId } = await invitationFor(token);
+  await saveAccess({
+    kind: "acceptInvitation", personId, invitation: fingerprintOf(token as string), open: () => readWorkspace(spaceId),
+    change: (links) => {
+      if (links.some((link) => link.accountId === accountId && link.status === "active")) throw new HttpError(409, "You are already in this space.");
+      if (links.some((link) => link.personId === personId && link.status === "active")) throw new HttpError(409, "Someone has already joined with this invitation.");
+      return [...links.filter((link) => link.accountId !== accountId), { accountId, personId, role: "member", status: "active", linkedAt: Date.now() }];
+    },
+  });
+  return spaceId;
+}
+
+/** Someone's own choice. Their costs stay for the others. */
+export async function leaveSpace(accountId: string, spaceId: string, forget = false): Promise<void> {
+  const { session } = await resolveWorkspaceSession(accountId, spaceId);
+  await saveAccess({
+    kind: "leave", personId: session.personId, forget, open: () => resolveWorkspaceSession(accountId, spaceId),
+    change: (links) => links.flatMap((link) => link.accountId !== accountId ? [link] : forget ? [] : [{ ...link, status: "disabled" as const }]),
+  });
 }
 
 /** Their costs stay. The account stays listed as disabled, so its old invitation can't let it back in. Answers which accounts lost access. */
@@ -333,8 +404,9 @@ export async function applyMutationCommand(accountId: string, command: MutationC
     const stored = await resolveWorkspaceSession(accountId, spaceId);
     if (stored.envelope.appliedMutationIds.includes(command.id)) return stored.envelope;
     const kind = kindOf(command);
-    // Only the owner may edit a group, so only the owner may learn that its status differs.
-    const strict = kind === "strict" || (stored.session.role === "owner" && changesGroupStatus(stored.envelope.state, command.mutation));
+    // Only those who may edit a group may learn that its status differs.
+    const { mutation } = command;
+    const strict = kind === "strict" || (mutation.type === "updateGroup" && mayManageGroup(stored.session, stored.envelope.state.groups.find((group) => group.id === mutation.group.id)) && changesGroupStatus(stored.envelope.state, command.mutation));
     if (strict && !isUpToDate(stored.envelope, command)) {
       throw new HttpError(409, "This item changed on another device. Refresh before trying again.", "stale");
     }

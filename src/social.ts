@@ -30,6 +30,11 @@ export function loadAllSocial(getToken: TokenProvider): Promise<SocialFeed> {
   return request(getToken, "GET", undefined, "?all=1");
 }
 
+/** Every message there is, for someone's own copy. */
+export function loadWholeSocial(getToken: TokenProvider): Promise<SocialFeed> {
+  return request(getToken, "GET", undefined, "?all=1&whole=1");
+}
+
 export function loadSocialUnreadSummary(getToken: TokenProvider): Promise<SocialUnreadSummary> {
   return request(getToken, "GET", undefined, "?summary=1");
 }

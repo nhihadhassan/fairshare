@@ -14,6 +14,7 @@ const EXPECTED_SPA_ROUTES = [
   "/share",
   "/settlements",
   "/reconciliation",
+  "/invite",
   "/join",
   "/join/:path*",
 ];

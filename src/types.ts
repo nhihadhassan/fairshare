@@ -21,6 +21,8 @@ export interface CapabilitySet {
   readPictures?: boolean;
   /** The server can send notifications. */
   notify?: boolean;
+  /** The server keeps separate spaces, joined with invitation links. */
+  spaces?: boolean;
   manageInvites: boolean;
   manageAllGroups: boolean;
   reconcile: boolean;
@@ -45,6 +47,8 @@ export interface Person {
   color: string;
   avatarUrl?: string;
   claimed?: boolean;
+  /** Who added them. That person can always see them, even before they share a group. */
+  addedBy?: string;
   /** Their PayPal.Me name. Only they can set it. */
   payPal?: string;
 }
@@ -516,6 +520,17 @@ export interface AuthorizedSnapshot {
   state: AppState;
 }
 
+/** One of the spaces an account can open. */
+export interface SpaceSummary { id: string; name: string; role: AccountRole }
+
+/** For whoever runs the app: how full it is, never what is in it. */
+export interface AppLimits { accounts: number; maxAccounts: number; spaces: number; maxSpaces: number; open: boolean; earlyEmails: string[] }
+
+export interface SpacesAnswer { spaces: SpaceSummary[]; /** This account may start a space now. */ canStart: boolean; limits?: AppLimits }
+
+/** What an invitation shows before it is accepted. */
+export interface InvitationPreview { spaceName: string; ownerName: string; personName: string }
+
 export type FinancialMutation =
   | { type: "addPerson"; person: Person }
   | { type: "addGroup"; group: Group }
@@ -558,4 +573,6 @@ export interface MutationCommand {
 }
 
 /** Why the server would not apply a change. */
-export type RefusalCode = "clash" | "stale" | "busy" | "closed" | "gone" | "forbidden" | "invalid";
+export type RefusalCode = "clash" | "stale" | "busy" | "closed" | "gone" | "forbidden" | "invalid"
+  /** The account belongs to no space yet. */
+  | "no-space";

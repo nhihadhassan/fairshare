@@ -2,26 +2,36 @@ import { del, list } from "@vercel/blob";
 import { FIRST_SPACE, isSpaceId, spaceFolder } from "../../src/space.js";
 import type { WorkspaceEnvelopeV3 } from "../../src/types.js";
 import { emptyReconciliation } from "./authorization.js";
-import { announceRevision } from "./freshness.js";
+import { accountEmails, deleteSignIn } from "./auth.js";
+import { announceRevision, spendWrites } from "./freshness.js";
 import { HttpError } from "./http.js";
-import { deleteLedger, markCleared, saveLedger, spacesOf, unclearedSpaces, usesDatabase } from "./ledgerDatabase.js";
+import { appLimits, deleteLedger, markCleared, saveLedger, spacesOf, unclearedSpaces, usesDatabase } from "./ledgerDatabase.js";
 import { connectRedis } from "./redis.js";
-import { blobToken } from "./workspace.js";
+import { removeAllDevices } from "./push.js";
+import { blobToken, leaveSpace } from "./workspace.js";
 
 export async function usesOtherSpaces(accountId: string, spaceId: string): Promise<boolean> {
   return usesDatabase() && (await spacesOf(accountId)).some((space) => space.id !== spaceId);
 }
 
-const cleanName = (value: string, what: string) => {
-  const name = value.trim();
+export const cleanName = (value: unknown, what: string) => {
+  const name = typeof value === "string" ? value.trim() : "";
   if (!name || name.length > 60) throw new HttpError(400, `${what} must be between 1 and 60 characters.`, "invalid");
   return name;
 };
 
+/** Whether this account may start a space now. People on the early list may before everyone else. */
+export async function mayStart(accountId: string): Promise<{ open: boolean; early: boolean }> {
+  if (!usesDatabase()) return { open: false, early: false };
+  const { open, earlyEmails } = await appLimits();
+  return { open, early: !open && earlyEmails.length > 0 && (await accountEmails(accountId)).some((email) => earlyEmails.includes(email)) };
+}
+
 /** An empty ledger with one person in it. The database refuses while new spaces are closed or the limits are reached. */
-export async function createSpace(accountId: string, spaceName: string, ownerName: string): Promise<string> {
+export async function createSpace(accountId: string, spaceName: unknown, ownerName: unknown): Promise<string> {
   if (!usesDatabase()) throw new HttpError(409, "New spaces are not open right now.", "invalid");
   const name = cleanName(spaceName, "The space's name");
+  const { early } = await mayStart(accountId);
   const spaceId = crypto.randomUUID();
   const now = Date.now();
   const envelope: WorkspaceEnvelopeV3 = {
@@ -34,7 +44,7 @@ export async function createSpace(accountId: string, spaceName: string, ownerNam
     receiptUsageBytes: 0,
     state: { people: [{ id: "me", name: cleanName(ownerName, "Your name"), color: "#167b67", claimed: true }], groups: [], expenses: [], settlements: [], reconciliation: emptyReconciliation(), dataMigrations: [] },
   };
-  await saveLedger(envelope, null, { kind: "start", personId: "me", at: now }, spaceId, undefined, name);
+  await saveLedger(envelope, null, { kind: "start", personId: "me", at: now, early }, spaceId, undefined, name);
   return spaceId;
 }
 
@@ -43,6 +53,8 @@ async function clearSpace(spaceId: string): Promise<void> {
   // Without a full ID these would match other spaces' files and messages.
   if (!isSpaceId(spaceId) || spaceId === FIRST_SPACE) throw new Error("Only a later space can be cleared.");
   const token = blobToken();
+  // Counted with the other storage writes, but never put off: someone asked for this to be gone.
+  await spendWrites("ledger");
   for (;;) {
     const { blobs, hasMore } = await list({ prefix: spaceFolder(spaceId), token });
     if (blobs.length) await del(blobs.map((blob) => blob.pathname), { token });
@@ -81,4 +93,40 @@ export async function deleteSpace(accountId: string, spaceId: string): Promise<{
     }
   }
   return { cleared };
+}
+
+/**
+ * Deletes an account for good: the spaces it owns, its place in the others, and
+ * its sign-in. Shared costs stay for the people they were shared with. The
+ * sign-in goes last, so that anything that fails can be tried again.
+ */
+export async function deleteAccount(accountId: string): Promise<{ cleared: boolean }> {
+  if (!usesDatabase()) throw new HttpError(409, "This is not available yet.");
+  const spaces = await spacesOf(accountId);
+  if (accountId === process.env.SPLITWISER_OWNER_USER_ID?.trim() || spaces.some((space) => space.id === FIRST_SPACE && space.role === "owner")) {
+    throw new HttpError(409, "FairShare runs on this account, so it can't be deleted here.");
+  }
+  let cleared = true;
+  for (const space of spaces) {
+    if (space.role === "owner") cleared = (await deleteSpace(accountId, space.id)).cleared && cleared;
+    else await leaveSpace(accountId, space.id, true);
+  }
+  await removeAllDevices(accountId);
+  await clearAccount(accountId);
+  await deleteSignIn(accountId);
+  return { cleared };
+}
+
+/** What Redis still holds about one account: how far it had read, and its counters. */
+async function clearAccount(accountId: string): Promise<void> {
+  const redis = connectRedis();
+  // Anything else in an ID could match other people's keys.
+  if (!redis || !/^[\w-]{8,}$/.test(accountId)) return;
+  let cursor = "0";
+  do {
+    const [next, keys] = await redis.scan(cursor, { match: `*:${accountId}*`, count: 500 });
+    const theirs = keys.filter((key) => key.split(":").includes(accountId));
+    if (theirs.length) await redis.del(...theirs);
+    cursor = String(next);
+  } while (cursor !== "0");
 }

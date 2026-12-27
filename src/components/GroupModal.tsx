@@ -5,6 +5,7 @@ import { NO_CHANGE_ID } from "../domain";
 import { uid, useStore } from "../store";
 import { copiedItems } from "../tripTemplate";
 import { Modal } from "./Modal";
+import { AddPersonLine } from "./AddPersonLine";
 import { Avatar } from "./Avatar";
 import { DestinationIcon, GroupIcon } from "./Icons";
 import { DatePicker } from "./DatePicker";
@@ -203,6 +204,7 @@ export function GroupModal({ onClose, group, like }: { onClose: () => void; grou
           ))}
         </div>
       </div>
+      <AddPersonLine onAdded={(id) => setMemberIds((chosen) => new Set(chosen).add(id))} />
       <label className="toggle-line">
         <input
           type="checkbox"

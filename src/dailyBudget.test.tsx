@@ -17,7 +17,7 @@ const PLAN: DailyBudget = { currency: "CAD", amounts: [{ category: "food", amoun
 let state: AppState;
 let trip: Group;
 const cost = (over: Partial<Expense>): Expense => ({ ...state.expenses[0], id: "c", description: "Thing", category: "food", date: today(), splits: [{ personId: "me", owes: 10_00, paid: 0 }], ...over });
-const asOwner = (manageAllGroups: boolean) => { store.current = { state, currentPersonId: "me", session: { capabilities: { manageAllGroups } }, dispatch: vi.fn() }; };
+const asOwner = (manageAllGroups: boolean) => { store.current = { state, currentPersonId: "me", session: { role: manageAllGroups ? "owner" : "member", personId: "me", capabilities: { manageAllGroups } }, dispatch: vi.fn() }; };
 const words = (expenses: Expense[] = []) => renderToStaticMarkup(<DailyBudgetCard group={trip} expenses={expenses} />).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 beforeEach(() => {
@@ -79,7 +79,12 @@ describe("the card", () => {
     trip = { ...trip, dailyBudget: undefined };
     expect(words()).toContain("Set a daily budget");
     asOwner(false);
+    trip = { ...trip, createdBy: "person-sam" };
     expect(words()).toBe("");
+    // Whoever made the trip can, without owning the space.
+    trip = { ...trip, createdBy: "me" };
+    expect(words()).toContain("Set a daily budget");
+    trip = { ...trip, createdBy: "person-sam" };
     trip = { ...trip, dailyBudget: PLAN };
     expect(words()).not.toContain("Change");
     trip = { ...trip, startDate: "2020-01-01", endDate: "2020-01-02" };

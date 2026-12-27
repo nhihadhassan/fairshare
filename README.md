@@ -1,15 +1,16 @@
 # FairShare
 
-**Live:** https://fairshare.nhihadhassan.ca · *(invitation-only — the live app opens a sign-in wall;
-run it locally for a synthetic demo workspace, see below)*
+**Live:** https://fairshare.nhihadhassan.ca · *(needs an account; there is a sample trip to
+look around in, or run it locally, see below)*
 
-FairShare is a private, invitation-only shared-expense app for small groups. It keeps money in integer cents, supports exact payer and owed-share accounting, preserves closed-group history, and includes an owner-only reconciliation workspace.
+FairShare is a private shared-expense app for small groups. It keeps money in integer cents, supports exact payer and owed-share accounting, preserves closed-group history, and includes an owner-only reconciliation workspace.
 
 This public repository contains synthetic people, groups, expenses, statements, and receipts only. Production financial data and identity links live in private infrastructure and must never be committed.
 
 ## Product highlights
 
-- Clerk accounts with restricted invitations and owner/member capabilities
+- Clerk accounts, separate private spaces, and invitation links and QR codes that work once and expire
+- Download as CSV or a full copy, and delete a space or an account completely
 - Group-scoped snapshots and server-validated financial mutations
 - Account-scoped IndexedDB snapshots and an offline mutation outbox
 - Installs to the home screen and opens without internet

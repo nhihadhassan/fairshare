@@ -26,7 +26,7 @@ beforeEach(() => {
   state = seedState();
   store.current = {
     state, currentPersonId: "me", peopleById: new Map(state.people.map((person) => [person.id, person])),
-    session: { accountId: "account-1", capabilities: { manageAllGroups: true } }, photos: { waiting: [], failed: [] }, dispatch: vi.fn(), getToken: null,
+    session: { accountId: "account-1", role: "owner", personId: "me", capabilities: { manageAllGroups: true } }, photos: { waiting: [], failed: [] }, dispatch: vi.fn(), getToken: null,
   };
 });
 
@@ -152,7 +152,7 @@ describe("a trip page", () => {
 
   it("hides trip settings from people who may not change them", () => {
     expect(words(page("/groups/group-coast"))).toContain("Trip settings");
-    (store.current.session as { capabilities: object }).capabilities = {};
+    Object.assign(store.current.session as object, { role: "member", personId: "person-sam", capabilities: {} });
     expect(words(page("/groups/group-coast"))).not.toContain("Trip settings");
   });
 });

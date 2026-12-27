@@ -25,6 +25,14 @@ it("lets a new person make their account here, even after the link's details lea
   expect(open("/join?__clerk_status=sign_in&__clerk_ticket=y")).toContain("<p>Sign in</p>");
 });
 
+it("says nothing about a space to someone who has not signed in", () => {
+  const page = open("/invite");
+  expect(page).toContain("before you join anything");
+  expect(page).toContain("<p>Sign in</p>");
+  expect(page).not.toContain("sample");
+  expect(open("/")).toContain("Look around a sample trip");
+});
+
 it("starts with signing in when the link does not say the person is new", () => {
   expect(open("/")).toContain("<p>Sign in</p>");
   expect(open("/join")).not.toContain("Create account");

@@ -242,6 +242,12 @@ interface StoreValue {
   getToken: TokenProvider | null;
   /** Signs out, asking first when changes have not been saved online. */
   requestSignOut: (() => void) | null;
+  /** Opens another of this account's spaces. null opens whichever is its own. Absent where there is only one ledger. */
+  openSpace: ((spaceId: string | null) => void) | null;
+  /** Clears this device after the account itself was deleted. */
+  forgetAccount: (() => Promise<void>) | null;
+  /** Set only in the sample trip, where nothing is saved. */
+  leaveSample: (() => void) | null;
   undo: { message: string; run: () => void } | null;
   /** Shows Undo for a few seconds after something one tap could do by mistake. */
   offerUndo: (message: string, run: () => void) => void;
@@ -298,7 +304,13 @@ type StoreProviderProps = {
   /** Which of the account's spaces to open. Without one, the server opens the account's own. */
   spaceId?: string;
   /** The server opened another space than the one this device had storage ready for. */
-  onSpace?: (spaceId: string) => void;
+  onSpace?: (spaceId: string | null) => void;
+  /** Shown to an account that is in no space, with what it needs to get into one. */
+  noSpace?: (tools: { getToken: TokenProvider; unsent: number; requestSignOut: (() => void) | null }) => ReactNode;
+  /** Clears this device after the account itself was deleted. */
+  onDeleted?: () => Promise<void>;
+  /** Opens this made-up ledger instead of anyone's own. Nothing is kept or sent. */
+  sample?: { state: AppState; session: SessionProfile; leave: () => void };
   getToken?: TokenProvider;
   /** False while the saved ledger is open but sign-in has not confirmed whose it is. Nothing is sent or fetched until then. */
   signedIn?: boolean;
@@ -315,21 +327,23 @@ function isMutationAction(action: Action): action is FinancialMutation {
 const WATCH_EVERY_MS = 15_000;
 const WATCH_FOR_MS = 5 * 60_000;
 
-export function StoreProvider({ children, accountId, spaceId, onSpace, getToken: sessionToken, signedIn = true, onSignOut, localOnly = false }: StoreProviderProps) {
+export function StoreProvider({ children, accountId, spaceId, onSpace, noSpace, onDeleted, sample, getToken: sessionToken, signedIn = true, onSignOut, localOnly = Boolean(sample) }: StoreProviderProps) {
   /** Everything kept on this device for this account in this space. */
   const storageKey = deviceKey(accountId, spaceId);
-  const sessionRef = useRef<SessionProfile | null>(localOnly ? LOCAL_SESSION : null);
+  const sessionRef = useRef<SessionProfile | null>(localOnly ? sample?.session ?? LOCAL_SESSION : null);
   // Once a ledger is open, every request names its space, so a change can never land in another one.
   const getToken = useMemo(
     () => sessionToken ? tokenProviderFor(accountId, sessionToken, () => spaceId ?? (sessionRef.current ? FIRST_SPACE : undefined)) : undefined,
     [accountId, sessionToken, spaceId],
   );
-  const [state, rawDispatch] = useReducer(reducer, undefined, emptyState);
-  const [session, setSession] = useState<SessionProfile | null>(localOnly ? LOCAL_SESSION : null);
+  const [state, rawDispatch] = useReducer(reducer, undefined, () => sample ? normalizeState(sample.state) : emptyState());
+  const [session, setSession] = useState<SessionProfile | null>(localOnly ? sample?.session ?? LOCAL_SESSION : null);
   const [queue, setQueue] = useState<OfflineQueue>(EMPTY_QUEUE);
   const [bootstrapped, setBootstrapped] = useState(localOnly);
   const [cloudStatus, setCloudStatus] = useState<CloudStatus>(localOnly ? "local" : "connecting");
   const [cloudError, setCloudError] = useState<string | null>(null);
+  /** Why the ledger could not be opened, when the server said so. */
+  const [turnedAway, setTurnedAway] = useState<"no-space" | "other-space" | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [undoTarget, setUndoTarget] = useState<{ expenseId: string; commandId: string; description: string } | null>(null);
   const stateRef = useRef(state);
@@ -408,6 +422,7 @@ export function StoreProvider({ children, accountId, spaceId, onSpace, getToken:
     cloudRevision.current = snapshot.revision;
     sessionRef.current = snapshot.session;
     setSession(snapshot.session);
+    setTurnedAway(null);
     stateRef.current = hydrated;
     confirmed.current = pending.length ? null : { state: hydrated, revision: snapshot.revision, at: Date.now(), updatedAt: snapshot.updatedAt };
     rawDispatch({ type: "hydrate", state: hydrated });
@@ -427,6 +442,7 @@ export function StoreProvider({ children, accountId, spaceId, onSpace, getToken:
       void lockOfflineAccount(storageKey).catch(() => undefined);
       // The next visit opens a space this account still has. An expired sign-in says nothing about that.
       if (error.status === 403 && chosenSpace(accountId) === spaceId) chooseSpace(accountId, null);
+      setTurnedAway(error.code === "no-space" ? "no-space" : error.status === 403 && spaceId ? "other-space" : null);
     }
     setCloudError(error instanceof Error ? error.message : "Could not reach your private ledger.");
     setCloudStatus(navigator.onLine ? "error" : "offline");
@@ -706,7 +722,7 @@ export function StoreProvider({ children, accountId, spaceId, onSpace, getToken:
   const saveExpense = useCallback<StoreValue["saveExpense"]>(async (mutation, added) => {
     const expenseId = mutation.expense.id;
     const photo: WaitingPhoto | undefined = added ? { ...added, id: added.receipt.id, accountId: storageKey, expenseId } : undefined;
-    if (photo) {
+    if (photo && !sample) {
       await savePhoto(photo).catch(() => { throw new Error("This device has no room for the photo. Free up some space, or save without it."); });
     }
     try {
@@ -720,7 +736,7 @@ export function StoreProvider({ children, accountId, spaceId, onSpace, getToken:
       const earlier = waitingPhotos.filter((item) => item.expenseId === expenseId && item.id !== photo?.id && !item.queued);
       if (earlier.length) await discardPhotos(earlier.map((item) => item.id));
     }
-  }, [storageKey, discardPhotos, enqueueMutation, showPhoto, waitingPhotos]);
+  }, [storageKey, discardPhotos, enqueueMutation, sample, showPhoto, waitingPhotos]);
 
   const dispatch = useCallback((action: Action) => {
     if (!isMutationAction(action)) {
@@ -870,12 +886,18 @@ export function StoreProvider({ children, accountId, spaceId, onSpace, getToken:
       currentPersonId: session.personId,
       getToken: getToken ?? null,
       requestSignOut: signOut.request,
+      openSpace: onSpace ?? null,
+      forgetAccount: onDeleted ?? null,
+      leaveSample: sample?.leave ?? null,
       undo: undoTarget ? { message: `Added ${undoTarget.description}`, run: undoLastExpense } : offered,
       offerUndo,
       currentState,
     }) : null,
-    [cloud, currentState, dispatch, getToken, offerUndo, offered, peopleById, photos, saveExpense, session, signOut.request, state, undoLastExpense, undoTarget],
+    [cloud, currentState, dispatch, getToken, offerUndo, offered, onDeleted, onSpace, peopleById, photos, sample, saveExpense, session, signOut.request, state, undoLastExpense, undoTarget],
   );
+  if (!value && turnedAway === "no-space" && noSpace && getToken) {
+    return <>{noSpace({ getToken, unsent: pendingCount, requestSignOut: signOut.request })}{signOut.dialog}</>;
+  }
   if (!value) {
     return (
       <main className="account-loading" aria-live="polite">
@@ -888,6 +910,7 @@ export function StoreProvider({ children, accountId, spaceId, onSpace, getToken:
         )}
         <div className="account-loading-actions">
           {cloudError && cloudStatus !== "offline" && <button className="btn btn-secondary" type="button" onClick={() => void retryCloud()}>Retry</button>}
+          {turnedAway === "other-space" && onSpace && <button className="btn btn-primary" type="button" onClick={() => onSpace(null)}>Open another space</button>}
           {cloudError && signOut.request && <button className="btn btn-secondary" type="button" onClick={signOut.request}>Sign out</button>}
         </div>
         {signOut.dialog}

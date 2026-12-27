@@ -20,6 +20,9 @@ import { Modal } from "./Modal";
 import { NotificationsModal } from "./NotificationsModal";
 import { PayPalModal } from "./PayPalModal";
 import { deviceKey } from "../space";
+import { signInKey } from "../signInKey";
+import { DownloadModal } from "./DownloadModal";
+import { SpacesModal } from "./SpacesModal";
 
 const TAB_ART: Record<TripView, string> = {
   trip: "M4 8h16v11H4zM9 8V5h6v3M8 8v11M16 8v11",
@@ -92,19 +95,19 @@ export function HideAmounts() {
   );
 }
 
-/** Deleting the owner's sign-in would leave nobody able to invite people or open backups. */
-const OWNER_PROFILE = { elements: { profileSection__danger: { display: "none" } } };
+/** Deleting only the sign-in would leave a space with nobody in charge, and its data behind. */
+const KEEP_SIGN_IN = { elements: { profileSection__danger: { display: "none" } } };
 
-function AccountItem({ owner, onChoose }: { owner: boolean; onChoose: () => void }) {
+function AccountItem({ keep, onChoose }: { keep: boolean; onChoose: () => void }) {
   const clerk = useClerk();
   const { isSignedIn } = useAuth();
   if (!isSignedIn) return null;
-  return <button type="button" onClick={() => { onChoose(); clerk.openUserProfile(owner ? { appearance: OWNER_PROFILE } : undefined); }}><NavIcon type="overview" /> Sign-in and security</button>;
+  return <button type="button" onClick={() => { onChoose(); clerk.openUserProfile(keep ? { appearance: KEEP_SIGN_IN } : undefined); }}><NavIcon type="overview" /> Sign-in and security</button>;
 }
 
 /** Everything that is not about the open trip, behind the person's own face. */
 export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; onInvite: () => void; onInstall: () => void }) {
-  const { peopleById, currentPersonId, session, requestSignOut } = useStore();
+  const { peopleById, currentPersonId, session, requestSignOut, leaveSample } = useStore();
   const { key } = useLocation();
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   const [payPal, setPayPal] = useState(false);
@@ -112,6 +115,8 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
   const [reading, setReading] = useState(false);
   const [notify, setNotify] = useState(false);
   const [lost, setLost] = useState(false);
+  const [spaces, setSpaces] = useState(false);
+  const [download, setDownload] = useState(false);
   const me = peopleById.get(currentPersonId);
   const close = () => setOpenedAt(null);
   const choose = (action: () => void) => () => { close(); action(); };
@@ -128,19 +133,24 @@ export function PersonMenu({ unread, onInvite, onInstall }: { unread: number; on
             <Link to="/groups" onClick={close}><NavIcon type="groups" /> Trips and groups</Link>
             <Link to="/activity" onClick={close}><NavIcon type="activity" /> Activity {unread > 0 && <span className="unread-badge">{unread}<span className="sr-only"> unread</span></span>}</Link>
             {session.capabilities.manageInvites && <button type="button" onClick={choose(onInvite)}><NavIcon type="groups" /> People and invitations</button>}
+            {session.capabilities.spaces && <button type="button" onClick={choose(() => setSpaces(true))}><NavIcon type="groups" /> Spaces and account</button>}
             {session.capabilities.reconcile && <Link to="/reconciliation" onClick={close}><NavIcon type="reconciliation" /> Reconciliation</Link>}
             {session.capabilities.notify && !isOldAddress() && <button type="button" onClick={choose(() => setNotify(true))}><NavIcon type="activity" /> Notifications</button>}
             <button type="button" onClick={choose(() => setPayPal(true))}><NavIcon type="settlements" /> How friends pay you</button>
-            <button type="button" onClick={choose(() => setLock(true))}><NavIcon type="overview" /> App lock</button>
+            {!leaveSample && <button type="button" onClick={choose(() => setLock(true))}><NavIcon type="overview" /> App lock</button>}
+            <button type="button" onClick={choose(() => setDownload(true))}><NavIcon type="expenses" /> Download your data</button>
             {session.capabilities.readPictures && <button type="button" onClick={choose(() => setReading(true))}><NavIcon type="expenses" /> Read pictures with Google</button>}
-            {canInstall() && <button type="button" onClick={choose(onInstall)}><NavIcon type="overview" /> Add to your phone</button>}
-            {session.accountId !== "local-owner" && <button type="button" onClick={choose(() => setLost(true))}><NavIcon type="overview" /> Lost a phone?</button>}
-            {session.accountId !== "local-owner" && <AccountItem owner={session.role === "owner"} onChoose={close} />}
+            {canInstall() && !leaveSample && <button type="button" onClick={choose(onInstall)}><NavIcon type="overview" /> Add to your phone</button>}
+            {signInKey() && !leaveSample && <button type="button" onClick={choose(() => setLost(true))}><NavIcon type="overview" /> Lost a phone?</button>}
+            {signInKey() && !leaveSample && <AccountItem keep={session.role === "owner" || Boolean(session.capabilities.spaces)} onChoose={close} />}
+            {leaveSample && <button type="button" onClick={choose(leaveSample)}><span className="nav-mark"><SignOutIcon /></span> Leave the sample</button>}
             {requestSignOut && <button type="button" onClick={choose(requestSignOut)}><span className="nav-mark"><SignOutIcon /></span> Sign out</button>}
           </div>
         </Modal>
       )}
       {notify && <NotificationsModal onClose={() => setNotify(false)} />}
+      {spaces && <SpacesModal onClose={() => setSpaces(false)} />}
+      {download && <DownloadModal onClose={() => setDownload(false)} />}
       {lost && <LostPhoneModal onClose={() => setLost(false)} />}
       {reading && <GoogleReadingModal onClose={() => setReading(false)} />}
       {lock && <AppLockModal onClose={() => setLock(false)} />}
