@@ -1,3 +1,4 @@
+import { mayManageGroup } from "../domain";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Confetti, useAllSquare } from "../components/AllSquare";
@@ -97,7 +98,7 @@ function Trip({ group }: { group: Group }) {
       </nav>
 
       <div className="trip-body" key={view}>
-        {closed && <p className="trip-closed">This {word} is closed, so nothing in it can change. {session.capabilities.manageAllGroups ? `Reopen it from ${word} settings if you need to.` : ""}</p>}
+        {closed && <p className="trip-closed">This {word} is closed, so nothing in it can change. {mayManageGroup(session, group) ? `Reopen it from ${word} settings if you need to.` : ""}</p>}
         {view === "trip" && <TripHome group={group} expenses={expenses} settlements={settlements} />}
         {view === "places" && <Suspense fallback={<div className="route-loading" role="status">Opening places…</div>}><PlacesView group={group} /></Suspense>}
         {view === "costs" && <>
@@ -226,7 +227,7 @@ function TripHome({ group, expenses, settlements }: { group: Group; expenses: Ex
         </ul>
       </section>
 
-      {session.capabilities.manageAllGroups && (
+      {mayManageGroup(session, group) && (
         <details className="trip-settings">
           <summary>{group.type === "trip" ? "Trip" : "Group"} settings</summary>
           <GroupSettings group={group} />

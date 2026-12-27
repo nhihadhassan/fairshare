@@ -1,3 +1,4 @@
+import { spendSpaceWrites } from "./_lib/freshness.js";
 import { spaceOf } from "./_lib/requestSpace.js";
 import { requireAccountId } from "./_lib/auth.js";
 import { listBackups, readBackup } from "./_lib/backups.js";
@@ -13,6 +14,8 @@ export default {
       const { envelope, session } = await resolveWorkspaceSession(await requireAccountId(request), space);
       if (session.role !== "owner") throw new HttpError(403, "Only the owner can open backups.", "forbidden");
       const copy = new URL(request.url).searchParams.get("copy");
+      // Listing counts towards the same storage allowance as saving a file.
+      if (copy === null && !await spendSpaceWrites(space)) throw new HttpError(429, "Backups were opened a lot in a short time. Try again tomorrow.");
       if (copy === null) return json({ backups: await listBackups(blobToken(), space) });
       if (copy !== "now" && !/^\d{1,3}$/.test(copy)) throw new HttpError(400, "Choose a backup from the list.", "invalid");
       const backup = copy === "now" ? envelope : await readBackup(Number(copy), blobToken(), space);

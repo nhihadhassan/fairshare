@@ -22,22 +22,27 @@
   <main>
     <h1>FairShare privacy</h1>
     <p>Effective December 27, 2026</p>
-    <p>FairShare is an invite-only app for splitting costs with people you know. It is run by one person, Nhihad Hassan, in Ontario, Canada, called "the owner" on this page.</p>
+    <p>FairShare is an app for splitting costs with people you know. It is run by one person, Nhihad Hassan, in Ontario, Canada, called "we" or "us" on this page.</p>
+    <p>Everything is kept in a <strong>space</strong>: a private set of trips and groups with one owner and the people they invited. Each space is separate. You may start one of your own only while new spaces are open and there is room.</p>
     <h2>What FairShare stores</h2>
     <ul>
       <li><strong>Your account:</strong> your email address and sign-in details, held by our sign-in provider, and the link between your account and your name in FairShare.</li>
-      <li><strong>People:</strong> names, a colour, and an email address if the owner added one. <strong>Someone can be listed in FairShare before they have an account.</strong></li>
+      <li><strong>People:</strong> names, a colour, and an email address if someone added one, and your PayPal name if you add it. <strong>Someone can be listed in FairShare before they have an account.</strong></li>
       <li><strong>Shared costs:</strong> groups, expenses, amounts, dates, categories, notes, who paid, how costs were split, and recorded payments.</li>
       <li><strong>Receipts:</strong> a resized copy of any receipt photo you attach. If it is a Brazilian receipt with a square code, the link in the code to its government page is saved too. The page is opened only when someone taps it.</li>
       <li><strong>Discussion:</strong> messages, reactions and how far you have read.</li>
       <li><strong>Activity:</strong> a history of who added or changed what.</li>
+      <li><strong>Invitations:</strong> which person a link is for and when it expires. We keep only a fingerprint of the link, not the link itself.</li>
+      <li><strong>People who may start a space early:</strong> their email address, if we added it to a list for that.</li>
     </ul>
     <p>FairShare does not connect to your bank or move money.</p>
     <h2>Who can see it</h2>
     <ul>
-      <li><strong>The owner can see everything</strong>, including every group, expense, receipt and discussion.</li>
-      <li><strong>Members</strong> see the groups they belong to and the shared costs that involve them. They can also see the names of people in those groups and any email address saved for them.</li>
-      <li><strong>The owner can remove someone's access.</strong> That signs them out, and their shared costs stay.</li>
+      <li><strong>The owner of a space can see everything in it</strong>, including every group, expense, receipt and discussion, and can download it all.</li>
+      <li><strong>Members</strong> see the groups they belong to and the shared costs that involve them. They can also see the names of people in those groups, any email address saved for them, and people they added themselves. Members can add people and make groups.</li>
+      <li><strong>People in one space never see another.</strong> Someone holding an invitation link can see, after signing in, the name of the space, its owner and the person it is for.</li>
+      <li><strong>The owner of a space can remove someone's access.</strong> Their shared costs stay.</li>
+      <li><strong>We run the app but cannot open other people's spaces in it.</strong> We only see how many accounts and spaces there are. Because we look after the storage, we could technically reach what is in it. We would do that only to fix a problem, to answer your own request, or if the law requires it.</li>
       <li><strong>Members of a group can edit or delete its expenses</strong>, including ones other people added.</li>
     </ul>
     <p>FairShare has no public profiles, ads or analytics.</p>
@@ -45,28 +50,43 @@
     <p>Text on a receipt is read on your own device, and that raw text is not saved. If you turn on <strong>Read pictures with Google</strong>, the pictures you choose are sent to Google instead, as described below. If you keep the photo with a cost, a smaller copy is uploaded to private storage. Until it can be sent, that copy waits on your device, and signing out deletes it. Receipts can show card digits, addresses or loyalty numbers, so cover anything you do not want the group to see.</p>
     <h2>Services that help run it</h2>
     <ul>
-      <li><strong>Clerk</strong> handles sign-in and sends invitations.</li>
-      <li><strong>Vercel</strong> hosts the app and stores the shared ledger and receipts.</li>
+      <li><strong>Clerk</strong> handles sign-in, and sends invitations made by email.</li>
+      <li><strong>Vercel</strong> hosts the app and stores receipt photos, backups and the shared costs.</li>
+      <li><strong>Supabase</strong> stores the costs, their history and the invitations of spaces kept in our database. Every space other than the original one is.</li>
       <li><strong>Upstash</strong> stores discussion messages.</li>
       <li><strong>Frankfurter</strong> supplies exchange rates. Our server sends it only the currencies and the date.</li>
-      <li><strong>Google Gemini</strong> reads receipt photos and screenshots, only if the owner has set it up and you turned it on yourself. Google gets the picture and nothing about you or your group. On its free service Google may use pictures to improve its products, and its reviewers may see them. Cover anything personal first, or leave it off.</li>
+      <li><strong>Google Gemini</strong> reads receipt photos and screenshots, only if we have set it up for your space and you turned it on yourself. Google gets the picture and nothing about you or your group. On its free service Google may use pictures to improve its products, and its reviewers may see them. Cover anything personal first, or leave it off.</li>
       <li><strong>Apple, Google, Mozilla or Microsoft</strong> deliver notifications to your phone, only if you turned them on. The notification says who did what and in which group, never an amount or a message, and is encrypted on the way.</li>
       <li><strong>OpenFreeMap</strong> draws the map of a trip's places, and <strong>Photon</strong> finds a place by name. Your device contacts them only when you open a map or search for a place, so they can see your internet address, the area shown and the words you search for. They do not get your name or your group. If you save a trip's map for offline, the streets around its places stay on your device until you remove them or sign out.</li>
     </ul>
     <p>These companies may process information outside Canada, where different laws apply.</p>
     <h2>Storage on your device</h2>
-    <p>Clerk uses cookies to keep you signed in. FairShare also keeps a copy of your groups, and any changes waiting to be sent, on your device so it can work offline. A cost you started typing but did not save is kept there too, until you save it, cancel it or sign out. Without internet, FairShare opens that copy without asking you to sign in again, so anyone who can unlock your device could see it. That copy is cleared when you sign out in the app. FairShare does not use advertising or tracking cookies.</p>
+    <p>Clerk uses cookies to keep you signed in. FairShare also keeps these on your device so it can work offline:</p>
+    <ul>
+      <li>a copy of the costs, people and groups you can see, for each space you have opened there</li>
+      <li>changes and receipt photos waiting to be sent</li>
+      <li>an invitation you opened, until you accept it, choose “Not now” or close the page</li>
+      <li>your choices for that device, like the space you last opened, hidden amounts and app lock</li>
+    </ul>
+    <p>The copy is not encrypted by FairShare, so your device's own lock is what protects it. A cost you started typing but did not save is kept there too, until you save it, cancel it or sign out. Without internet, FairShare opens that copy without asking you to sign in again, so anyone who can unlock your device could see it. That copy is cleared when you sign out in the app. If your access is removed or a space is deleted, it is cleared the next time FairShare opens there with internet. FairShare does not use advertising or tracking cookies.</p>
     <p>“Near me” asks your device where you are only when you tap it. Your position is used on your screen to sort the list, is never sent to us or your group, and is forgotten when you leave the page.</p>
     <h2>How long it is kept</h2>
-    <p>Shared records stay until someone deletes them. There is no automatic expiry today.</p>
+    <p>Shared records stay until someone deletes them. There is no automatic expiry today, except that an invitation stops working after seven days.</p>
     <ul>
       <li>Deleting an expense removes it from the ledger and asks storage to delete its receipt. The activity history can still mention it.</li>
       <li>Deleting a message removes its text but leaves a marker that a message was there.</li>
       <li>Messages in a closed group cannot be edited or deleted in the app.</li>
       <li>Deleting a group does not currently delete its discussion messages from storage.</li>
+      <li>Deleted costs can stay in backups and in the history until those are replaced or the space is deleted.</li>
+      <li><strong>Deleting a space</strong> deletes its costs, history, invitations, photos, backups and chat. If a service does not answer, we keep a note of the space's number and try again later. Companies that store data for us can hold their own backups for a short time after that.</li>
     </ul>
     <h2>Your choices</h2>
-    <p>Sign-in and security, in your menu, lets members delete their sign-in. That removes your email and sign-in details from Clerk, but not the shared costs. There is no button to download your data or remove your costs. Email us to ask for a copy, a correction or removal, <strong>even if you never made an account</strong>. Other members may still need the shared cost history, so we may discuss removing your name instead of the whole record. We aim to reply within 30 days.</p>
+    <ul>
+      <li><strong>Download your data</strong>, in your menu, gives you a spreadsheet of costs, or everything you can see with photos and messages.</li>
+      <li><strong>Spaces and account</strong>, in your menu, is where you leave a space, delete one you own, or delete your account. Deleting your account removes your sign-in, every space you own, and your email and PayPal name from other people's spaces. Your name, and the costs and messages you shared there, stay, because other people's balances depend on them. The history of those spaces can still mention details that were saved earlier.</li>
+      <li>If your menu does not show Spaces and account, your group is still kept the earlier way. There, Sign-in and security lets members delete their sign-in, and email does the rest.</li>
+    </ul>
+    <p>Email us to ask for a copy, a correction or removal, <strong>even if you never made an account</strong>. Other members may still need the shared cost history, so we may discuss removing your name instead of the whole record. We aim to reply within 30 days.</p>
     <h2>Changes and contact</h2>
     <p>If this page changes, the date at the top will change too. Questions, requests or complaints: <a href="mailto:privacy@nhihadhassan.ca">privacy@nhihadhassan.ca</a>. You can also contact the <a href="https://www.priv.gc.ca/en/">Office of the Privacy Commissioner of Canada</a>.</p>
   </main>

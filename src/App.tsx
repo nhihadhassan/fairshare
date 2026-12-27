@@ -22,6 +22,11 @@ import { HomePage } from "./pages/HomePage";
 import { SharePage } from "./pages/SharePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { PRODUCT_ROUTE_PATHS, resolveRouteTitle, type RouteTitleContext } from "./routing";
+import { DemoAccount } from "./DemoAccount";
+import { dropInvitation, waitingInvitation } from "./invitationLink";
+import { sampleState, SAMPLE_SESSION } from "./sample";
+import { today } from "./utils/dates";
+import { AcceptInvitation, Welcome } from "./components/Welcome";
 import { chooseSpace, chosenSpace, deviceKey, FIRST_SPACE, isSpaceId } from "./space";
 
 const GroupsPage = lazy(() => import("./pages/GroupsPage").then((module) => ({ default: module.GroupsPage })));
@@ -90,6 +95,7 @@ function ProductRoutes() {
           <Route path="/reconciliation" element={<LazyPage><ReconciliationPage /></LazyPage>} />
         </Route>
         <Route path="/join/*" element={<Navigate to="/" replace />} />
+        <Route path="/invite" element={<Navigate to="/" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </>
@@ -134,7 +140,31 @@ function JoinForm() {
   );
 }
 
-function AuthShell({ joining = false }: { joining?: boolean }) {
+/** The demo ledger, for looking around. It is thrown away when the person leaves it. */
+function SampleTrip({ onLeave }: { onLeave: () => void }) {
+  const [state] = useState(() => sampleState(today()));
+  const sample = useMemo(() => ({ state, session: SAMPLE_SESSION, leave: onLeave }), [onLeave, state]);
+  return <StoreProvider accountId={SAMPLE_SESSION.accountId} sample={sample}><ProductRoutes /></StoreProvider>;
+}
+
+/** Opens and closes the sample trip, always from the first page. */
+function useSample() {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const show = useCallback((next: boolean) => { navigate("/", { replace: true }); setOpen(next); }, [navigate]);
+  return { open, start: useCallback(() => show(true), [show]), leave: useCallback(() => show(false), [show]) };
+}
+
+const NOT_JOINING = { title: "Settle the trip, keep the friendship.", text: "Split trips and shared costs with people you know, and see who owes what. If someone invited you, open their invitation first." };
+const JOINING = {
+  /** Clerk's email. */
+  email: { title: "You’re invited to FairShare.", text: "Sign in or create your account. Your invitation securely connects it to the person your host selected, then you’ll see the shared trips you belong to." },
+  /** Someone's link or code. */
+  link: { title: "You’re invited to FairShare.", text: "Sign in or create your account. Then you’ll see who invited you and what to, before you join anything." },
+};
+
+function AuthShell({ joining, onSample }: { joining?: "email" | "link"; onSample?: () => void }) {
+  const { title, text } = joining ? JOINING[joining] : NOT_JOINING;
   return (
     <div className="auth-page">
       <main className="auth-shell">
@@ -144,13 +174,14 @@ function AuthShell({ joining = false }: { joining?: boolean }) {
         <section className="auth-intro" aria-labelledby="auth-title">
           {POSTCARD && <div className="auth-poster" style={{ backgroundColor: SCENE_COLOR.beach }}><TripScene scene="beach" /></div>}
           <p className="eyebrow">Private shared ledger</p>
-          <h1 id="auth-title">{joining ? "You’re invited to FairShare." : "Settle the trip, keep the friendship."}</h1>
-          <p>{joining ? "Sign in or create your account. Your invitation securely connects it to the person your host selected, then you’ll see the shared trips you belong to." : "FairShare is invitation-only. Sign in with the account that received your invitation."}</p>
+          <h1 id="auth-title">{title}</h1>
+          <p>{text}</p>
+          {onSample && <p><button className="btn btn-secondary" type="button" onClick={onSample}>Look around a sample trip</button></p>}
           {joining && <p className="muted-copy">One account belongs to one person. The invitation expires after seven days.</p>}
         </section>
         <div>
           {/* Without withSignUp, "Sign up" leaves for Clerk's own page. */}
-          {joining
+          {joining === "email"
             ? <JoinForm />
             : <SignIn withSignUp routing="hash" />}
           <p className="auth-legal"><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></p>
@@ -161,14 +192,15 @@ function AuthShell({ joining = false }: { joining?: boolean }) {
   );
 }
 
-function SignedOutRoutes() {
+function SignedOutRoutes({ onSample }: { onSample: () => void }) {
   const titleContext = useMemo<RouteTitleContext>(() => ({ authState: "signed-out" }), []);
   return (
     <>
       <DocumentTitle context={titleContext} />
       <Routes>
-        <Route path="/join/*" element={<AuthShell joining />} />
-        {PRODUCT_ROUTE_PATHS.map((path) => <Route key={path} path={path} element={<AuthShell />} />)}
+        <Route path="/join/*" element={<AuthShell joining="email" />} />
+        <Route path="/invite" element={<AuthShell joining="link" />} />
+        {PRODUCT_ROUTE_PATHS.map((path) => <Route key={path} path={path} element={<AuthShell onSample={onSample} />} />)}
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </>
@@ -212,6 +244,7 @@ export function AuthenticatedProduct() {
   const loadingContext = useMemo<RouteTitleContext>(() => ({ authState: "loading" }), []);
   const [gaveUp, setGaveUp] = useState(() => !navigator.onLine);
   useSignInRetry(status);
+  const sample = useSample();
 
   // The token can be missing for a moment while it is renewed, so the answer is kept for the session.
   const identified = useRef<{ sessionId: string; accountId: string } | null>(null);
@@ -253,20 +286,24 @@ export function AuthenticatedProduct() {
     void forget(accountId).catch(() => undefined);
   }, [signedIn, signedOut, userId]);
 
-  const signOutAndForget = useCallback(async () => {
+  const signOutAndForget = useCallback(async (deleted = false) => {
     if (!userId) return;
     signingOut.current = userId;
     try {
       await turnNotificationsOff(getToken).catch(() => undefined);
-      await signOut(sessionId ? { sessionId } : undefined);
+      // A deleted account has no session left to end.
+      await signOut(sessionId ? { sessionId } : undefined).catch((error: unknown) => { if (!deleted) throw error; });
       rememberAccount(null);
       turnLockOff(userId);
       await removeAllAreas().catch(() => undefined);
       await clearOfflineAccount(userId).catch(() => undefined);
+      if (deleted) window.location.assign("/");
     } finally {
       signingOut.current = null;
     }
   }, [getToken, sessionId, signOut, userId]);
+  const signOutHere = useCallback(() => signOutAndForget(), [signOutAndForget]);
+  const accountDeleted = useCallback(() => signOutAndForget(true), [signOutAndForget]);
 
   const signedInRef = useRef(signedIn);
   signedInRef.current = signedIn;
@@ -280,9 +317,9 @@ export function AuthenticatedProduct() {
     if (signedIn && userId) void checkNotifications(userId, getSessionToken).catch(() => undefined);
   }, [getSessionToken, signedIn, userId]);
 
-  if (signedOut) return <SignedOutRoutes />;
+  if (signedOut) return sample.open ? <SampleTrip onLeave={sample.leave} /> : <SignedOutRoutes onSample={sample.start} />;
   // An invitation needs sign-in, so it never opens someone's saved ledger.
-  const accountId = signedIn ? userId : gaveUp && !/^\/join(?:\/|$)/.test(pathname) ? lastAccount() : null;
+  const accountId = signedIn ? userId : gaveUp && !/^\/(?:join|invite)(?:\/|$)/.test(pathname) ? lastAccount() : null;
   if (!accountId) {
     return (
       <>
@@ -301,20 +338,25 @@ export function AuthenticatedProduct() {
       </>
     );
   }
-  return <AccountSpace key={accountId} accountId={accountId} signedIn={signedIn} getToken={getSessionToken} onSignOut={signOutAndForget} />;
+  return <AccountSpace key={accountId} accountId={accountId} signedIn={signedIn} getToken={getSessionToken} onSignOut={signOutHere} onDeleted={accountDeleted} />;
 }
 
-type AccountSpaceProps = { accountId: string; signedIn: boolean; getToken: () => Promise<string | null>; onSignOut: () => Promise<void> };
+type AccountSpaceProps = { accountId: string; signedIn: boolean; getToken: () => Promise<string | null>; onSignOut: () => Promise<void>; onDeleted: () => Promise<void> };
 
 /** One space at a time. Each has its own storage, so opening another starts from what was kept for that one. */
 function AccountSpace({ accountId, ...account }: AccountSpaceProps) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const [spaceId, setSpaceId] = useState(() => chosenSpace(accountId));
-  const open = useCallback((next: string) => {
+  const [invitation, setInvitation] = useState(waitingInvitation);
+  const sample = useSample();
+  const open = useCallback((next: string | null) => {
     chooseSpace(accountId, next);
-    setSpaceId(next);
+    setSpaceId(next ?? undefined);
   }, [accountId]);
+  // Pages of one space mean nothing in another.
+  const switchTo = useCallback((next: string | null) => { navigate("/", { replace: true }); open(next); }, [navigate, open]);
+  const closeInvitation = useCallback(() => { dropInvitation(); setInvitation(null); }, []);
 
   // A notification says which space it is about.
   const asked = new URLSearchParams(search).get("space");
@@ -328,8 +370,17 @@ function AccountSpace({ accountId, ...account }: AccountSpaceProps) {
 
   // Until then, its link would open in the wrong ledger.
   if (isSpaceId(asked) && asked !== (spaceId ?? FIRST_SPACE)) return null;
+  if (sample.open) return <SampleTrip onLeave={sample.leave} />;
+  if (invitation && account.signedIn) return <AcceptInvitation token={invitation} getToken={account.getToken} onClose={closeInvitation} onOpen={(next) => { closeInvitation(); switchTo(next); }} />;
   return (
-    <StoreProvider key={deviceKey(accountId, spaceId)} accountId={accountId} spaceId={spaceId} onSpace={open} {...account}>
+    <StoreProvider
+      key={deviceKey(accountId, spaceId)}
+      accountId={accountId}
+      spaceId={spaceId}
+      onSpace={open}
+      noSpace={({ getToken, unsent, requestSignOut }) => <Welcome getToken={getToken} unsent={unsent} onOpen={switchTo} onSample={sample.start} onSignOut={requestSignOut} onDeleted={account.onDeleted} />}
+      {...account}
+    >
       <ProductRoutes />
     </StoreProvider>
   );
@@ -352,6 +403,8 @@ function ClerkProduct({ publishableKey }: { publishableKey: string }) {
 }
 
 export default function App() {
+  const { search } = useLocation();
+  const [demoAccount] = useState(() => !import.meta.env.PROD && new URLSearchParams(search).has("demo-account"));
   const publishableKey = signInKey();
   if (!publishableKey) {
     if (import.meta.env.PROD) {
@@ -362,6 +415,9 @@ export default function App() {
           <p>No financial data is available until the private account service is connected.</p>
         </main>
       );
+    }
+    if (demoAccount) {
+      return <DemoAccount>{(account) => <AccountSpace {...account} onDeleted={account.onSignOut} />}</DemoAccount>;
     }
     return <StoreProvider accountId="local-owner" localOnly><ProductRoutes /></StoreProvider>;
   }

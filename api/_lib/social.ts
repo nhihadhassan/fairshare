@@ -103,21 +103,23 @@ async function readItems(redis: Redis, session: SessionProfile, ids: string[]): 
 
 type SocialFeed = { items: SocialItem[]; unread: number; readOnly: false };
 
-export async function listSocial(access: CheckedAccess, groupId: string, after = 0): Promise<SocialFeed> {
+/** `whole` is for someone's own copy. Screens only show the latest. */
+export async function listSocial(access: CheckedAccess, groupId: string, after = 0, whole = false): Promise<SocialFeed> {
   requireVisibleGroup(access, groupId);
   const { session } = access;
   const redis = redisClient();
   const ids = await redis.zrange<string[]>(groupKey(session, groupId), after ? `(${after}` : "-inf", "+inf", { byScore: true });
-  const boundedIds = ids.slice(-100);
-  const values = await readItems(redis, session, boundedIds);
+  const wanted = whole ? ids : ids.slice(-100);
+  const values: Array<SocialItem | null> = [];
+  for (let start = 0; start < wanted.length; start += 500) values.push(...await readItems(redis, session, wanted.slice(start, start + 500)));
   const items = values.filter((item): item is SocialItem => Boolean(item));
   const readCursor = Number(await redis.get<number>(readKey(session, groupId)) ?? 0);
   return { items, unread: items.filter((item) => item.createdAt > readCursor && item.authorPersonId !== session.personId).length, readOnly: false };
 }
 
 /** Every group this account can see, in one request. */
-export async function listAllSocial(access: CheckedAccess): Promise<SocialFeed> {
-  const feeds = await Promise.all(access.groupIds.map((groupId) => listSocial(access, groupId)));
+export async function listAllSocial(access: CheckedAccess, whole = false): Promise<SocialFeed> {
+  const feeds = await Promise.all(access.groupIds.map((groupId) => listSocial(access, groupId, 0, whole)));
   return { items: feeds.flatMap((feed) => feed.items), unread: feeds.reduce((sum, feed) => sum + feed.unread, 0), readOnly: false };
 }
 

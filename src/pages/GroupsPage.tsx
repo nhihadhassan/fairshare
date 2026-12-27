@@ -12,7 +12,7 @@ import { GroupModal } from "../components/GroupModal";
 import { GroupBadge } from "../components/Icons";
 
 export function GroupsPage() {
-  const { state, peopleById, currentPersonId, session } = useStore();
+  const { state, peopleById, currentPersonId } = useStore();
   const [addingGroup, setAddingGroup] = useState(false);
   const [addingExpenseFor, setAddingExpenseFor] = useState<string | null>(null);
   const [globe, setGlobe] = useState(false);
@@ -41,7 +41,7 @@ export function GroupsPage() {
               {showClosed ? "Show open groups" : `Closed groups (${state.groups.filter((group) => group.status === "closed").length})`}
             </button>
             {tripPins(state).length > 0 && <button className="btn btn-secondary" onClick={() => setGlobe(true)}>On a globe</button>}
-            {session.capabilities.manageAllGroups && <button className="btn btn-primary" onClick={() => setAddingGroup(true)}>New group</button>}
+            <button className="btn btn-primary" onClick={() => setAddingGroup(true)}>New group</button>
           </div>
         </div>
 

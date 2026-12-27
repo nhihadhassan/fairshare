@@ -8,10 +8,12 @@ import { Avatar } from "../components/Avatar";
 import { relativeTime } from "../utils/dates";
 import { CategoryIcon, GroupBadge, NavIcon } from "../components/Icons";
 import { SettleUpModal, type SettlementPrefill } from "../components/SettleUpModal";
+import { GroupModal } from "../components/GroupModal";
 import { periodMeta } from "../reconciliation";
 
 export function Dashboard() {
   const { state, peopleById, currentPersonId, session } = useStore();
+  const [addingGroup, setAddingGroup] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const [settling, setSettling] = useState<SettlementPrefill | null>(null);
 
@@ -67,6 +69,14 @@ export function Dashboard() {
       <div className="pane-header hero-header">
         <h1>Overview</h1>
       </div>
+
+      {state.groups.length === 0 && (
+        <section className="first-steps" aria-labelledby="first-steps-title">
+          <h2 id="first-steps-title">Start with a trip or a group</h2>
+          <p>Name it, add the people you share costs with, and then add the first cost. They don’t need an account for you to begin.</p>
+          <button className="btn btn-primary" type="button" onClick={() => setAddingGroup(true)}>Create a group</button>
+        </section>
+      )}
 
       <section
         className="overview-balances"
@@ -249,6 +259,7 @@ export function Dashboard() {
           )}
         </section>}
       </div>
+      {addingGroup && <GroupModal onClose={() => setAddingGroup(false)} />}
       {settling && <SettleUpModal prefill={settling.toId ? settling : undefined} onClose={closeSettlement} />}
     </main>
   );

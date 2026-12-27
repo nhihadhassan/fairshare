@@ -2,15 +2,7 @@ import { useState } from "react";
 import type { BackupSummary } from "../types";
 import { useStore } from "../store";
 import { authorizedHeaders } from "../cloud";
-
-function saveFile(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
+import { saveFile } from "../saveFile";
 
 /** The owner's own copies of the whole ledger. */
 export function BackupPanel() {

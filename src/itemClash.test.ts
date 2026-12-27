@@ -229,7 +229,8 @@ describe("groups the caller cannot see", () => {
     const guessedOpen = await refusal({ type: "updateGroup", group: { ...group, status: "open" } }, old);
     const guessedClosed = await refusal({ type: "updateGroup", group: { ...group, status: "closed", closedAt: 5 } }, old);
     expect(guessedClosed).toEqual(guessedOpen);
-    expect(guessedClosed).toMatchObject({ status: 403, body: { code: "forbidden" } });
+    expect(guessedClosed).toMatchObject({ status: 404, body: { code: "gone" } });
+    expect(guessedClosed).toEqual(await refusal({ type: "updateGroup", group: { ...group, id: "group-missing" } }, old));
   });
 
   it("answers the same whether the group exists or not", async () => {

@@ -4,38 +4,18 @@ import { useStore } from "../store";
 import type { Person } from "../types";
 import { Avatar } from "./Avatar";
 import { ConfirmDialog } from "./Dialog";
+import { InviteByLink } from "./InviteByLink";
 import { Modal } from "./Modal";
+import { ShareLink } from "./ShareLink";
 import { authorizedHeaders } from "../cloud";
 
 type PendingInvitation = { id: string; emailAddress: string; personId: string };
 type Sent = { personId: string; name: string; emailAddress: string; id?: string; url?: string };
 
-/** The phone's own share menu where there is one, otherwise the clipboard. */
-function ShareLink({ text, url, label }: { text: string; url: string; label: string }) {
-  const [said, setSaid] = useState("");
-  const canShare = typeof navigator.share === "function";
-  async function share() {
-    try {
-      if (canShare) await navigator.share({ text, url });
-      else {
-        await navigator.clipboard.writeText(`${text} ${url}`);
-        setSaid("Copied.");
-      }
-    } catch (reason) {
-      if (!(reason instanceof DOMException && reason.name === "AbortError")) setSaid("That didn’t work. Hold the link below to copy it.");
-    }
-  }
-  return (
-    <>
-      <button className="btn btn-secondary" type="button" onClick={() => void share()}>{canShare ? `Share ${label}` : `Copy ${label}`}</button>
-      {said && <p role="status">{said}</p>}
-      {said.startsWith("That") && <p className="invite-link">{url}</p>}
-    </>
-  );
-}
-
 export function InvitationModal({ onClose }: { onClose: () => void }) {
-  const { state, currentPersonId, getToken, cloud } = useStore();
+  const { state, currentPersonId, getToken, cloud, session } = useStore();
+  /** With separate spaces, people join by link. Before that, by an email from Clerk. */
+  const byLink = Boolean(session.capabilities.spaces);
   const fieldId = useId();
   const people = state.people.filter((person) => !person.claimed && person.id !== currentPersonId);
   const joined = state.people.filter((person) => person.claimed && person.id !== currentPersonId);
@@ -64,6 +44,7 @@ export function InvitationModal({ onClose }: { onClose: () => void }) {
   }
 
   useEffect(() => {
+    if (byLink) return;
     let closed = false;
     // Only extra information: inviting still works if the list can't be loaded.
     request<{ invitations: PendingInvitation[] }>("GET")
@@ -158,13 +139,13 @@ export function InvitationModal({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <button className="btn btn-secondary" type="button" onClick={onClose}>Close</button>
-          {people.length > 0 && <button className="btn btn-primary" type="button" onClick={() => void send()} disabled={saving}>{saving ? "Working…" : "Send invitation"}</button>}
+          {!byLink && people.length > 0 && <button className="btn btn-primary" type="button" onClick={() => void send()} disabled={saving}>{saving ? "Working…" : "Send invitation"}</button>}
         </>
       )}
     >
       {error && <p className="form-error" role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {sent ? sent.id ? (
+      {byLink ? <InviteByLink people={people} /> : sent ? sent.id ? (
         <>
           <p role="status">Invitation sent to <strong>{sent.emailAddress}</strong>. It works once, for seven days.</p>
           {sent.url && (

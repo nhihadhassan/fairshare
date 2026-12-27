@@ -1,7 +1,7 @@
 import type { AppState, AuthorizedSnapshot, FinancialMutation, MutationCommand, RefusalCode, SessionProfile, TripItem } from "./types";
 import { applyFinancialMutation, changeIdOf, itemFor, kindOf, MUTATION_KINDS, NO_CHANGE_ID } from "./domain";
 import { CloudSyncError, isRefusal } from "./cloud";
-import { clearPhotos, countPhotos } from "./photos";
+import { clearPhotos, countPhotos, loadPhotos, removePhotos } from "./photos";
 import { removeAllAreas } from "./mapArea";
 import { belongsTo, chooseSpace, deviceKey } from "./space";
 import { forgetUnfinishedLines } from "./quickAdd";
@@ -524,6 +524,16 @@ export async function lockOfflineAccount(accountId: string): Promise<void> {
       store.put({ accountId, revision: record.revision, outbox: record.outbox, attempted: record.attempted ?? [], updatedAt: Date.now() } satisfies OfflineAccountRecord);
     };
     return read;
+  });
+}
+
+/** Deletes one space from this device after its owner deleted it or this person left. The others stay. */
+export async function forgetSpace(key: string): Promise<void> {
+  await removeAllAreas().catch(() => undefined);
+  await loadPhotos(key).then((photos) => removePhotos(photos.map((photo) => photo.id))).catch(() => undefined);
+  await writeAccount(key, (store) => {
+    store.delete(parkedKey(key));
+    return store.delete(key);
   });
 }
 

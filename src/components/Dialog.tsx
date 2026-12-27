@@ -110,3 +110,40 @@ export function TextPromptDialog({
     </Modal>
   );
 }
+
+/** For what can't be undone: the button works only once the word has been typed. */
+export function TypeToConfirmDialog({ title, description, word, confirmLabel, busy = false, error, onConfirm, onCancel }: {
+  title: string;
+  description: string;
+  word: string;
+  confirmLabel: string;
+  busy?: boolean;
+  error?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  return (
+    <Modal
+      title={title}
+      description={description}
+      tone="danger"
+      onClose={onCancel}
+      closeDisabled={busy}
+      initialFocusRef={inputRef}
+      footer={(
+        <>
+          <button className="btn btn-secondary" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
+          <button className="btn btn-danger" type="button" disabled={busy || typed.trim() !== word} onClick={onConfirm}>{confirmLabel}</button>
+        </>
+      )}
+    >
+      <label className="field">
+        <span>Type <strong>{word}</strong> to confirm</span>
+        <input ref={inputRef} type="text" value={typed} onChange={(event) => setTyped(event.target.value)} autoComplete="off" autoCapitalize="none" />
+      </label>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </Modal>
+  );
+}

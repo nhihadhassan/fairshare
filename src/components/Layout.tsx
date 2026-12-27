@@ -23,7 +23,7 @@ import { SiteFooter } from "./SiteFooter";
 import { UpdateNotice } from "./UpdateNotice";
 
 export function Layout() {
-  const { state, peopleById, currentPersonId, session, undo, cloud, getToken, requestSignOut } = useStore();
+  const { state, peopleById, currentPersonId, session, undo, cloud, getToken, requestSignOut, leaveSample } = useStore();
   const { pathname } = useLocation();
   useRefreshRates(state.expenses);
   const [addingFriend, setAddingFriend] = useState(false);
@@ -155,7 +155,7 @@ export function Layout() {
 
           <div className="nav-section">
             <span>Groups</span>
-            {session.capabilities.manageAllGroups && <button onClick={() => setAddingGroup(true)}>+ add</button>}
+            <button onClick={() => setAddingGroup(true)} aria-label="Add a group">+ add</button>
           </div>
           {state.groups.length === 0 && <div className="nav-empty">No groups yet</div>}
           {state.groups.map((g) => (
@@ -167,7 +167,7 @@ export function Layout() {
 
           <div className="nav-section">
             <span>Friends</span>
-            {session.capabilities.manageAllGroups && <button onClick={() => setAddingFriend(true)}>+ add</button>}
+            <button onClick={() => setAddingFriend(true)} aria-label="Add a friend">+ add</button>
           </div>
           {session.capabilities.manageInvites && (
             <button className="nav-sub nav-invite" type="button" onClick={() => setInviting(true)}>
@@ -212,7 +212,15 @@ export function Layout() {
           </aside>
         )}
         <UpdateNotice />
-        <MovedNotice signedIn />
+        {leaveSample ? (
+          <aside className="moved-notice" aria-labelledby="sample-title">
+            <div>
+              <h2 id="sample-title">This is a sample trip</h2>
+              <p>The people and costs are made up. Change anything you like: nothing here is saved.</p>
+            </div>
+            <button className="btn btn-primary" type="button" onClick={leaveSample}>Leave the sample</button>
+          </aside>
+        ) : <MovedNotice signedIn />}
         <Outlet context={unread} />
         <SiteFooter />
       </div>

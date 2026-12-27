@@ -33,7 +33,7 @@ export default {
         const groupId = url.searchParams.get("groupId")?.trim();
         if (!groupId && !all) throw new HttpError(400, "A group is required.");
         try {
-          return json(groupId ? await listSocial(access, groupId, Number(url.searchParams.get("after") ?? 0)) : await listAllSocial(access));
+          return json(groupId ? await listSocial(access, groupId, Number(url.searchParams.get("after") ?? 0)) : await listAllSocial(access, url.searchParams.get("whole") === "1"));
         } catch (error) {
           if (error instanceof HttpError && error.status !== 503) throw error;
           return json({ items: [], unread: 0, readOnly: true, message: "Discussion is temporarily read-only." });
