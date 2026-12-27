@@ -80,6 +80,7 @@ test("several costs can be changed at once on a computer", async ({ page, isMobi
   await expect(page.locator(".costs-table")).toBeHidden();
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(page.getByText("2 chosen")).toBeVisible();
+  await expect(page.locator("tbody tr").first()).toContainText("Harbour lodge");
   await expect(page.getByRole("complementary", { name: "Harbour lodge" })).toBeVisible();
   await page.getByLabel("Set category").selectOption("shopping");
   await page.getByLabel("Choose every cost shown").check();

@@ -33,7 +33,8 @@ export function CostsView({ groupId, expenses, settlements, readOnly = false, op
   const { state, peopleById, currentPersonId } = useStore();
   const desk = useDesk();
   const [filter, setFilter] = useState<CostFilter>(NO_FILTER);
-  // Kept here so that narrowing the window for a moment loses neither.
+  // Kept here so that narrowing the window for a moment loses none of it.
+  const [sort, setSort] = useState<Sort>({ by: "date", down: true });
   const [openId, setOpenId] = useState<string | null>(openFirst);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const searchBox = useRef<HTMLInputElement>(null);
@@ -84,7 +85,7 @@ export function CostsView({ groupId, expenses, settlements, readOnly = false, op
       )}
       {found.expenses.length > 1 && <SpendingChart expenses={found.expenses} filter={filter} onFilter={change} />}
       {desk && found.expenses.length + found.settlements.length > 0
-        ? <CostsTable expenses={found.expenses} settlements={found.settlements} readOnly={readOnly} openId={openId} setOpenId={setOpenId} ticked={ticked} setTicked={setTicked} />
+        ? <CostsTable expenses={found.expenses} settlements={found.settlements} readOnly={readOnly} sort={sort} setSort={setSort} openId={openId} setOpenId={setOpenId} ticked={ticked} setTicked={setTicked} />
         : <ExpenseList expenses={found.expenses} settlements={found.settlements} emptyMessage={isFiltering(filter) ? "Nothing matches. Try fewer words, or clear the filters." : "No costs yet."} readOnly={readOnly} openFirst={openFirst} />}
       <RecentlyDeleted groupId={groupId} readOnly={readOnly} />
     </div>
@@ -92,19 +93,20 @@ export function CostsView({ groupId, expenses, settlements, readOnly = false, op
 }
 
 type SortBy = "date" | "what" | "payer" | "amount" | "share";
+type Sort = { by: SortBy; down: boolean };
 type Row = { id: string; date: string; createdAt: number; what: string; payer: string; amount: number; currency: string; share: number | null; expense?: Expense; settlement?: Settlement };
 const COLUMNS: Array<[SortBy, string]> = [["date", "Date"], ["what", "What"], ["payer", "Paid by"], ["amount", "Amount"], ["share", "Your share"]];
 
 interface TableProps {
   expenses: Expense[]; settlements: Settlement[]; readOnly: boolean;
+  sort: Sort; setSort: (sort: Sort) => void;
   openId: string | null; setOpenId: (id: string | null) => void;
   ticked: Set<string>; setTicked: Dispatch<SetStateAction<Set<string>>>;
 }
 
-function CostsTable({ expenses, settlements, readOnly, openId, setOpenId, ticked, setTicked }: TableProps) {
+function CostsTable({ expenses, settlements, readOnly, sort, setSort, openId, setOpenId, ticked, setTicked }: TableProps) {
   const { state, dispatch, peopleById, currentPersonId, offerUndo } = useStore();
   const { deletePayment, dialog } = useDeletePayment();
-  const [sort, setSort] = useState<{ by: SortBy; down: boolean }>({ by: "date", down: true });
   const [deleting, setDeleting] = useState(false);
   const body = useRef<HTMLTableSectionElement>(null);
   const name = (id: string) => (id === currentPersonId ? "You" : peopleById.get(id)?.name ?? "Someone");
